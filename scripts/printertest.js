@@ -209,6 +209,8 @@ function fakeReactNative(state) {
   Object.defineProperty(Platform, 'Version', { get: () => state.apiLevel ?? 33 });
   return {
     Platform,
+    // The app's own native module: absent, as on a build before 97, unless a test puts one there.
+    get NativeModules() { return state.native ? { ShridharNative: state.native } : {}; },
     PermissionsAndroid: {
       PERMISSIONS: {
         BLUETOOTH_CONNECT: 'android.permission.BLUETOOTH_CONNECT',
@@ -1055,7 +1057,53 @@ function labelChecks() {
   check('₹ prints as Rs', knText.includes('Rs 58 / Kg'));
 }
 
+/* ------------------------------------------------------------------
+ * The build-97 write: off the thread the screens are drawn on, with a time limit.
+ * ------------------------------------------------------------------ */
+async function ownThreadChecks() {
+  console.log('\nWriting off the screen\'s thread (build 97)');
+  const slip = Uint8Array.from({ length: 1500 }, (_, i) => (i * 7) & 0xff);
+  const ADDR = '66:22:CC:11:AA:02';
+  bt.setPrintSleepForTests(async () => {});
+  const fails = async (code, message) => {
+    const p = fakePrinter();
+    nativeState.module = p.api;
+    rnState.native = { printWrite: async () => { throw Object.assign(new Error(message), { code }); } };
+    let said = '';
+    try { await bt.printBytes(ADDR, slip); } catch (e) { said = e.message; }
+    return { p, said };
+  };
+  {
+    const p = fakePrinter();
+    nativeState.module = p.api;
+    const got = [];
+    rnState.native = { printWrite: async (address, data, ms) => { got.push({ address, data, ms }); return true; } };
+    await bt.printBytes(ADDR, slip);
+    const all = Buffer.concat(got.map((g) => Buffer.from(g.data, 'base64')));
+    check('every byte, in order, through the new write', Buffer.compare(all, Buffer.from(slip)) === 0);
+    check('none through the one that freezes the screen', p.chunks.length === 0);
+    check('with a time limit on each', got.every((g) => g.address === ADDR && g.ms > 0 && g.ms <= 20000));
+  }
+  {
+    const { p, said } = await fails('PRINT_TIMEOUT', 'The printer stopped taking the slip. Check it is on, near, and has paper.');
+    check('a printer that stops taking the slip is said so', said.includes('has paper'), said);
+    check('and the slip is not sent again the old way', p.chunks.length === 0);
+  }
+  {
+    const { p, said } = await fails('UNSUPPORTED', 'The printer library could not be reached.');
+    check('a library it cannot reach prints the old way', said === '' && Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0, said);
+  }
+  rnState.native = null;
+  {
+    const p = fakePrinter();
+    nativeState.module = p.api;
+    await bt.printBytes(ADDR, slip);
+    check('so does a build without it', Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0);
+  }
+}
+
 transportChecks()
+  .then(() => ownThreadChecks())
   .then(() => labelChecks())
   .then(() => {
     Module._load = realLoad;

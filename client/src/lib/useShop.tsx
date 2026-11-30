@@ -158,6 +158,8 @@ type Shop = {
   setLineRate: (index: number, rate: number) => void;
   /** The line total typed in the price box: the rate becomes total / qty, and qty stays (1 if none). */
   setLineTotal: (index: number, total: number) => void;
+  /** Quantity and rate together: a price typed on a line whose rate is known (build 97). */
+  setLineSale: (index: number, qty: number, rate: number) => void;
   setLineName: (index: number, name: string) => void;
   setLineGiven: (index: number, given: boolean) => void;
   /** Another line of writing for the same item, under its first. At most two more. */
@@ -849,6 +851,16 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setLineSale = useCallback((index: number, qty: number, rate: number) => {
+    setCart((prev) => {
+      const existing = prev[index];
+      if (!existing || !(qty > 0) || (existing.qty === qty && existing.rate === rate)) return prev;
+      const next = [...prev];
+      next[index] = { ...existing, qty, rate };
+      return next;
+    });
+  }, []);
+
   const setLineTotal = useCallback((index: number, total: number) => {
     setCart((prev) => {
       const next = [...prev];
@@ -1168,7 +1180,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
@@ -1181,7 +1193,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
       paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,

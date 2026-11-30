@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import {
   PDF_DRAW_SCALE, PDF_FONT, rasterNumbers, type PdfPage, type ReceiptDoc,
@@ -30,6 +30,8 @@ type RasterBridgeProps = Record<never, never>;
 export const RasterBridge = forwardRef<RasterHandle, RasterBridgeProps>(function RasterBridge(_props, ref) {
   const web = useRef<WebView>(null);
   const pending = useRef<Pending | null>(null);
+  /** Bumped when Android kills the page to save memory: a fresh one takes its place (build 97). */
+  const [page, setPage] = useState(0);
 
   const settle = useCallback((fn: (p: Pending) => void) => {
     const p = pending.current;
@@ -122,7 +124,14 @@ export const RasterBridge = forwardRef<RasterHandle, RasterBridgeProps>(function
 
   return (
     <WebView
+      key={page}
       ref={web}
+      // Killed by Android (memory) or crashed: it would never answer again, and every print after
+      // it waited ten seconds and failed until the app was closed.
+      onRenderProcessGone={() => {
+        settle((p) => p.reject(new Error('The receipt renderer restarted. Try once more.')));
+        setPage((n) => n + 1);
+      }}
       source={{ html: RENDER_HTML }}
       originWhitelist={['*']}
       javaScriptEnabled

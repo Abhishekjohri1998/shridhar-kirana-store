@@ -448,27 +448,39 @@ export function BillPage() {
   const onPrice = (index: number, key: string, text: string) => {
     setPriceText((prev) => ({ ...prev, [key]: text }));
     const line = shop.cart[index];
-    if (line) stock.onRateTyped(line);
-    if (text.trim() === '') {
-      shop.setLineRate(index, 0);
-      return;
-    }
-    // The box holds the line total (qty x rate); typing one sets the rate from it.
+    if (!line) return;
+    // The box holds the line total (qty x rate). On a written line typing one sets the rate from it;
+    // on a typed one with its rate known it says how many come for it (build 97).
+    const empty = text.trim() === '';
     const parsed = parsePrice(text);
-    if (parsed.ok) shop.setLineTotal(index, parsed.value);
+    if (!empty && !parsed.ok) return;
+    if (isTyping(line)) stock.onPriceTyped(index, line, parsed.ok && !empty ? parsed.value : null);
+    else if (parsed.ok && !empty) shop.setLineTotal(index, parsed.value);
+    else shop.setLineRate(index, 0);
+  };
+
+  /** "₹110 at ₹10 = 11 pc", under a line whose price has said its quantity (build 97). */
+  const priceNote = (line: BillLine): string => {
+    const n = stock.noteFor(line);
+    if (!n) return '';
+    const u = line.unit || FALLBACK_UNIT;
+    // "3 x 500g", never "3 500g".
+    const unit = u >= '0' && u < ':' ? '× ' + u : u;
+    const said = t('bill.qtyForPrice', { total: money(n.total), rate: rateText(n.at), qty: String(n.qty), unit });
+    return n.over > 0 ? said + ' · ' + t('bill.qtyOver', { over: money(n.over) }) : said;
   };
 
   /** The rate box of a typed line: the price box then shows quantity x rate. */
   const onRate = (index: number, key: string, text: string) => {
     setRateBox((prev) => ({ ...prev, [key]: text }));
     const line = shop.cart[index];
-    if (line) stock.onRateTyped(line);
+    if (!line) return;
     if (text.trim() === '') {
-      shop.setLineRate(index, 0);
+      stock.onLineRate(index, line, null);
       return;
     }
     const parsed = parsePrice(text);
-    if (parsed.ok) shop.setLineRate(index, parsed.value);
+    if (parsed.ok) stock.onLineRate(index, line, parsed.value);
   };
 
   /**
@@ -1163,6 +1175,7 @@ export function BillPage() {
                           ))}
                         </ul>
                       ) : null}
+                      {stock.noteFor(line) ? <span className="price-note">{priceNote(line)}</span> : null}
                       {stock.warnFor(line) ? (
                         <span className="stock-warn">
                           {stock.warnFor(line) === 'below' ? t('stock.warnBelow') : t('stock.warnAbove')}

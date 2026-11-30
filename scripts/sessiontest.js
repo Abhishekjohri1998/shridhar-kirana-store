@@ -85,6 +85,8 @@ const shop = fs.readFileSync(path.join(ROOT, 'mobile', 'src', 'lib', 'useShop.ts
 const stock = fs.readFileSync(path.join(ROOT, 'mobile', 'src', 'screens', 'StockScreen.tsx'), 'utf8');
 const web = fs.readFileSync(path.join(ROOT, 'client', 'src', 'lib', 'useShop.tsx'), 'utf8');
 check('cold start with a saved session locks (start.locked)', /setLocked\(start\.locked\)/.test(shop));
+check('a remade screen in the same process does not lock again (build 97)',
+  /let signedInSinceOpened = false;/.test(shop) && /if \(!signedInSinceOpened\) setLocked\(start\.locked\);/.test(shop));
 check('resume does not lock: no setLocked(true) anywhere', !/setLocked\(true\)/.test(shop));
 check('AppState listeners never lock', !/addEventListener\('change'[^\n]*setLocked/.test(shop));
 const unlockSrc = shop.slice(shop.indexOf('const unlock = useCallback'), shop.indexOf('[t, person]);'));

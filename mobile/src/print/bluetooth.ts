@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { planPrintWrites, type PrintSpeed } from '@shridhar/shared';
 import { bytesToBase64 } from '../lib/base64';
@@ -31,6 +31,44 @@ export function isPrintingAvailable(): boolean {
 }
 
 export class PrinterError extends Error {}
+
+/** How long one band may wait on the printer, and a connection on an answer, before we say so. */
+const WRITE_TIMEOUT_MS = 12000;
+const CONNECT_TIMEOUT_MS = 30000;
+
+/**
+ * One band to the printer, off the thread the screens are drawn on (printWrite, build 97): with the
+ * library's own write, a printer out of range or out of paper froze the whole app. An older build,
+ * or a library that cannot be reached, writes the old way.
+ */
+async function writeBand(bt: any, address: string, bytes: Uint8Array): Promise<boolean> {
+  const data = bytesToBase64(bytes);
+  const write = (NativeModules as any)?.ShridharNative?.printWrite as
+    ((address: string, data: string, timeoutMs: number) => Promise<boolean>) | undefined;
+  if (typeof write === 'function') {
+    try {
+      return (await write(address, data, WRITE_TIMEOUT_MS)) !== false;
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== 'UNSUPPORTED') {
+        throw new PrinterError(e instanceof Error ? e.message : String(e));
+      }
+    }
+  }
+  return (await bt.writeToDevice(address, data, 'base64')) !== false;
+}
+
+/** Connects, but never waits for ever: a printer that does not answer is said so. */
+async function connect(bt: any, address: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PrinterError('The printer did not answer. Check it is on and in range.')), CONNECT_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([bt.connectToDevice(address, { CONNECTOR_TYPE: 'rfcomm', DELIMITER: '', READ_SIZE: 1024 }), late]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** Android 12 split Bluetooth out of location into its own runtime permissions. */
 async function ensurePermissions(): Promise<void> {
@@ -121,13 +159,11 @@ export async function printBytes(address: string, bytes: Uint8Array, speed: Prin
     throw new PrinterError('Bluetooth is off. Turn it on and try again.');
   }
 
-  if (!(await connected(bt, address))) {
-    await bt.connectToDevice(address, { CONNECTOR_TYPE: 'rfcomm', DELIMITER: '', READ_SIZE: 1024 });
-  }
+  if (!(await connected(bt, address))) await connect(bt, address);
 
   for (const step of planPrintWrites(bytes, speed)) {
-    const ok = await bt.writeToDevice(address, bytesToBase64(step.bytes), 'base64');
-    if (ok === false) {
+    const ok = await writeBand(bt, address, step.bytes);
+    if (!ok) {
       throw new PrinterError('The printer stopped accepting data. Check it is on and in range.');
     }
     if (step.waitAfterMs > 0) await sleep(step.waitAfterMs);
@@ -154,9 +190,7 @@ export async function connectPrinter(address: string): Promise<void> {
   const bt = requireModule();
   await ensurePermissions();
   if ((await bt.isBluetoothEnabled()) === false) throw new PrinterError('Bluetooth is off. Turn it on and try again.');
-  if (!(await connected(bt, address))) {
-    await bt.connectToDevice(address, { CONNECTOR_TYPE: 'rfcomm', DELIMITER: '', READ_SIZE: 1024 });
-  }
+  if (!(await connected(bt, address))) await connect(bt, address);
 }
 
 export async function disconnectPrinter(address: string): Promise<void> {

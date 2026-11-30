@@ -333,12 +333,89 @@ function screens() {
     && (mobile.match(/setTakeEnter\(false\)/g) || []).length >= 4);
   check('web: a held Enter does not repeat the pick', /e\.repeat/.test(web));
   const plugin = fs.readFileSync(path.join(ROOT, 'mobile', 'plugins', 'withStylus.js'), 'utf8');
-  check('native: Enter is used up while a bill box owns it', /fun setTakeEnter/.test(plugin) && /if \(!takeEnter \|\| multiLine\)/.test(plugin));
+  check('native: Enter is used up while a bill box owns it', /fun setTakeEnter/.test(plugin) && /if \(!takeEnter\) \{/.test(plugin));
   check('native: Enter reaches JavaScript once per press', /ev\.repeatCount == 0\) instance\?\.emitKey\(key\)\r?\n        return true/.test(plugin));
+}
+
+/** A price typed on a line whose rate is known says how many come for it (build 97). */
+function priceTellsQty() {
+  console.log('\nA price tells the quantity');
+  const q = (total, known, unit, step) => JSON.stringify(shared.qtyForPrice(total, known, unit, step));
+  eq('110 of a 10-rupee soap is 11 pc', q(110, { rate: 10 }, 'pc', 1), JSON.stringify({ qty: 11, at: 10, rate: 10, over: 0 }));
+  {
+    const r = shared.qtyForPrice(115, { rate: 10 }, 'pc', 1);
+    eq('115 is 11 pc and 5 over, never half a soap', [r.qty, r.over].join(), '11,5');
+    eq('and the price stays 115', shared.roundedLineAmount(r.qty, r.rate, 1), 115);
+  }
+  eq('not even one comes: no quantity is made up', shared.qtyForPrice(5, { rate: 10 }, 'pc', 1), null);
+  eq('a line with no unit counts whole ones', shared.qtyForPrice(110, { rate: 10 }, undefined, 0).qty, 11);
+  const soap = { rate: 10, basePrice: 10, slabs: [{ minQty: 12, rate: 9 }] };
+  eq('108 with 12 and over at 9 is 12', [shared.qtyForPrice(108, soap, 'pc', 1).qty, shared.qtyForPrice(108, soap, 'pc', 1).rate].join(), '12,9');
+  eq('100 is still 10: the range is not reached', [shared.qtyForPrice(100, soap, 'pc', 1).qty, shared.qtyForPrice(100, soap, 'pc', 1).rate].join(), '10,10');
+  {
+    const r = shared.qtyForPrice(100, { rate: 55 }, 'Kg', 1);
+    eq('100 of sugar at 55 a kg is 1.818 kg, at its own rate', [r.qty, r.rate].join(), '1.818,55');
+    const exact = shared.qtyForPrice(100, { rate: 55 }, 'Kg', 0);
+    eq('without rounding, the price still comes to 100', shared.lineAmount(exact.qty, exact.rate), 100);
+  }
+  eq('50 of sugar in grams is whole grams', shared.qtyForPrice(50, { rate: 0.055 }, 'gm', 1).qty, 909);
+  eq('no rate known: nothing', shared.qtyForPrice(110, { rate: 0 }, 'pc', 1), null);
+  eq('0.3 at 0.1 is 3, whatever floating point says', shared.qtyForPrice(0.3, { rate: 0.1 }, 'pc', 0).qty, 3);
+  eq('12 for the same 110 is 9.17 each', shared.rateText(shared.rateForTotal(110, 12)), '9.167');
+  eq('an untouched line may be set', shared.qtyUntouched(undefined, 1), true);
+  eq('one the price already set may be set again', shared.qtyUntouched({ auto: true }, 11), true);
+  eq('a quantity typed by hand is left alone', shared.qtyUntouched({ qtyByHand: true, auto: true }, 12), false);
+  eq('a line that came with 5 on it is left alone (app reopened)', shared.qtyUntouched(undefined, 5), false);
+  const hooks = ['client', 'mobile'].map((a) => fs.readFileSync(path.join(ROOT, a, 'src', 'lib', 'useStockSuggest.ts'), 'utf8').replace(/\r\n/g, '\n'));
+  check('the two copies of useStockSuggest are the same',
+    hooks[0].replace(/^ \* The (web|tablet) app keeps.*$/m, '') === hooks[1].replace(/^ \* The (web|tablet) app keeps.*$/m, ''));
+  for (const [name, f] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    check(name + ': a typed line\'s price can say the quantity; a written one\'s never',
+      /if \(isTyping\(line\)\) stock\.onPriceTyped\(/.test(src) && /else if \(parsed\.ok && !empty\) shop\.setLineTotal\(/.test(src));
+    check(name + ': a rate typed after a price too', /stock\.onLineRate\(index, line, parsed\.value\)/.test(src));
+    check(name + ': and the line says so', /stock\.noteFor\(line\)/.test(src) && /bill\.qtyForPrice/.test(src));
+  }
+  check('a saved bill being edited, or a quotation being billed, keeps its quantities', hooks.every((h) =>
+    /filledHere\.current\.has\(line\.itemId\) \|\| !\(shop\.editing \|\| shop\.fromQuotation != null\)/.test(h)
+    && (h.match(/mayCount\(line\)/g) || []).length === 2));
+  check('a slow stock never holds Enter', hooks.every((h) => /Promise\.race\(\[pickWhenFound\(/.test(h)));
+}
+
+/** What keeps the tablet from freezing, closing or locking (build 97). */
+function steady() {
+  console.log('\nThe tablet stays up');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  const plugin = require(path.join(ROOT, 'mobile', 'plugins', 'withStylus.js'));
+  check('a scanner connecting is handled in place', ['navigation', 'touchscreen', 'keyboard', 'keyboardHidden'].every((c) => plugin.CONFIG_CHANGES.includes(c)));
+  const one = plugin.patchManifest('<manifest><application><activity android:name=".MainActivity" android:configChanges="keyboard|uiMode" android:exported="true">');
+  check('the manifest keeps what it had and gains the rest', /android:configChanges="keyboard\|uiMode\|[^"]*navigation[^"]*"/.test(one) && one.includes('android:exported="true"'));
+  check('running it twice changes nothing', plugin.patchManifest(one) === one);
+  check('the build brings an older android folder up to date', /refreshAndroid\(process\.cwd\(\)/.test(rd('mobile/build-apk.sh')));
+  const manifest = path.join(ROOT, 'mobile', 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  if (fs.existsSync(manifest)) {
+    const xml = fs.readFileSync(manifest, 'utf8');
+    check('and this folder is', plugin.patchManifest(xml) === xml);
+  }
+  const kt = plugin.moduleSource('com.shridhar.billing');
+  check('a slip is written off the thread the screens are drawn on', /fun printWrite\(/.test(kt) && /printThreads\.execute \{\n      try \{\n        connection\.write/.test(kt));
+  check('found by name: the library has no annotation to find it by', kt.includes('ctx.getNativeModule("RNBluetoothClassic") as? RNBluetoothClassicModule'));
+  check('and given up on after a while', /printClock\.postDelayed\(late, timeoutMs\.toLong\(\)\)/.test(kt) && kt.includes('promise.reject("PRINT_TIMEOUT"'));
+  const app = rd('mobile/App.tsx');
+  check('hidden tabs are not redrawn for every key', ['customers', 'history', 'settings'].every((k) => app.includes("<StillTab active={tab === '" + k + "'}>"))
+    && ['CustomersScreen', 'HistoryScreen', 'SettingsScreen'].every((s) => app.includes('= memo(' + s + ')')));
+  const pad = rd('mobile/src/components/InkPad.tsx');
+  check('nor every written line', /export const InkPad = memo\(InkPadBase, sameStrip\)/.test(pad));
+  const bill = rd('mobile/src/screens/BillScreen.tsx');
+  check('a strip knows its line and place, so it never writes on another', /slot=\{line\.itemId \+ '#' \+ index\}/.test(bill));
+  check('a dead receipt page is replaced', /onRenderProcessGone/.test(rd('mobile/src/print/RasterBridge.tsx')));
+  check('and a dead stock page', /onRenderProcessGone/.test(rd('mobile/src/screens/StockScreen.tsx')));
 }
 
 async function main() {
   offlineFlag();
+  priceTellsQty();
+  steady();
   receipt();
   perItemRounding();
   receiptStyleRules();

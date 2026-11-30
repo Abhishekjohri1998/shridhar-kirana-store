@@ -64,6 +64,10 @@ for PERM in $(node -p "require('./app.json').expo.android.permissions.join(' ')"
   }
 done
 
+# And for the config plugin: its Kotlin and its manifest changes (build 97's configChanges, without
+# which a barcode scanner connecting restarts the app) go into an android/ made earlier too.
+node -e "require('./plugins/withStylus').refreshAndroid(process.cwd(), require('./app.json').expo.android.package)"
+
 # Written with forward slashes on purpose: a .properties file treats a backslash as an escape,
 # so sdk.dir=C\:\android-sdk is read as C:android-sdk and the build dies twenty minutes later
 # saying "The filename, directory name, or volume label syntax is incorrect".

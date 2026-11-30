@@ -67,6 +67,14 @@
  *     person typing never loses one. The on-screen keyboard is never held. The numbers are
  *     shared/src/scan.ts's; plugintest checks they agree. Checked at the pre-IME stage and again
  *     in dispatchKeyEvent (one decision per event), after shortcuts and the unit list.
+ * 13. A scanner (or any keyboard) connecting or going away (build 97). Android tells the activity
+ *     with a "navigation" change, which the manifest did not list, so the activity was torn down
+ *     and made again: the app looked as if it had closed, and came back asking for the PIN.
+ *     CONFIG_CHANGES are now all handled in place.
+ * 14. printWrite (build 97): the Bluetooth library writes to the printer on the thread that also
+ *     lays out every screen, so a printer out of range, out of paper or with its lid open froze
+ *     the whole app until it took the bytes. Written on a thread of its own now, and given up on
+ *     (the connection dropped) after a time limit.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -78,6 +86,35 @@ const MARK = 'ShridharNativeModule.onMotion';
 const PKG_MARK = 'ShridharNativePackage()';
 const KEY_MARK = 'ShridharNativeModule.onKey';
 const PREIME_MARK = 'ShridharKeyCatcher(this)';
+
+/**
+ * Every change of the device's set-up the activity takes in its stride. Anything not here makes
+ * Android destroy it and start it again. `navigation` and `touchscreen` are what a keyboard, a
+ * barcode scanner or a mouse sends as it connects and disconnects.
+ */
+const CONFIG_CHANGES = [
+  'keyboard', 'keyboardHidden', 'navigation', 'touchscreen', 'orientation', 'screenSize',
+  'smallestScreenSize', 'screenLayout', 'uiMode', 'colorMode',
+];
+
+/** The activity's configChanges with every one of ours in it, whatever else it already lists. */
+function mergeConfigChanges(current) {
+  const have = String(current || '').split('|').map((x) => x.trim()).filter(Boolean);
+  return [...have, ...CONFIG_CHANGES.filter((c) => !have.includes(c))].join('|');
+}
+
+/** A generated AndroidManifest.xml's text with MainActivity's configChanges filled in. */
+function patchManifest(xml) {
+  const tag = /<activity\b[^>]*android:name="\.MainActivity"[^>]*>/;
+  const found = xml.match(tag);
+  if (!found) throw new Error('withStylus: no MainActivity in the manifest');
+  const old = found[0];
+  const attr = /android:configChanges="([^"]*)"/;
+  const next = attr.test(old)
+    ? old.replace(attr, (_, v) => 'android:configChanges="' + mergeConfigChanges(v) + '"')
+    : old.replace('<activity', '<activity android:configChanges="' + mergeConfigChanges('') + '"');
+  return xml.replace(old, () => next);
+}
 
 /** The chords live from shortcut level 1 (every screen). Keep in step with SHORTCUTS' global ones. */
 const GLOBAL_CHORDS = ['F1', 'Alt+B', 'Alt+S', 'F9', 'Alt+C'];
@@ -217,7 +254,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
+import android.util.Base64
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -234,7 +271,13 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import java.io.Closeable
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kjd.reactnative.bluetooth.RNBluetoothClassicModule
+import kjd.reactnative.bluetooth.conn.AbstractDeviceConnection
+import kjd.reactnative.bluetooth.conn.DeviceConnection
 
 /** Written by mobile/plugins/withStylus.js. Edit the plugin, not this file. */
 class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
@@ -262,6 +305,65 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
   @ReactMethod fun setScanCatch(on: Boolean) {
     scanCatch = on
     if (!on) UiThreadUtil.runOnUiThread { flushHeld() }
+  }
+
+  /** A thread per write in progress: one stuck on a dead printer never holds up the next try. */
+  private val printThreads = Executors.newCachedThreadPool()
+  private val printClock by lazy { Handler(Looper.getMainLooper()) }
+
+  /** The library's own open connections, by the printer's address. Null if it ever changes shape. */
+  @Suppress("UNCHECKED_CAST")
+  private fun printConnections(): MutableMap<String, DeviceConnection>? {
+    return try {
+      // By name: the library's class carries no @ReactModule, so asking by class would throw.
+      val bt = ctx.getNativeModule("RNBluetoothClassic") as? RNBluetoothClassicModule ?: return null
+      val f = RNBluetoothClassicModule::class.java.getDeclaredField("mConnections")
+      f.isAccessible = true
+      f.get(bt) as? MutableMap<String, DeviceConnection>
+    } catch (e: Throwable) { null }
+  }
+
+  /**
+   * Build 97: one band of a slip, off the thread the screens are laid out on. The Bluetooth
+   * library writes on that thread, and a write waits for the printer: out of range, out of paper
+   * or with the lid open, the whole app stood still until the printer took the bytes. Here it
+   * waits on a thread of its own, and after timeoutMs the connection is dropped and the caller
+   * told. Rejects with UNSUPPORTED when the library cannot be reached, so JavaScript can fall
+   * back to the library's own write.
+   */
+  @ReactMethod
+  fun printWrite(address: String, data: String, timeoutMs: Int, promise: Promise) {
+    val open = printConnections()
+    if (open == null) { promise.reject("UNSUPPORTED", "The printer library could not be reached."); return }
+    val connection = open[address]
+    if (connection == null) { promise.reject("NOT_CONNECTED", "The printer is not connected."); return }
+    val told = AtomicBoolean(false)
+    val late = Runnable {
+      if (told.compareAndSet(false, true)) {
+        open.remove(address, connection)
+        // Closing the socket is what lets go of a write that is still waiting. The connection's own
+        // disconnect() would wait for that very write, so the socket is closed directly.
+        printThreads.execute {
+          try {
+            val f = AbstractDeviceConnection::class.java.getDeclaredField("mSocket")
+            f.isAccessible = true
+            (f.get(connection) as? Closeable)?.close()
+          } catch (e: Throwable) { }
+        }
+        promise.reject("PRINT_TIMEOUT", "The printer stopped taking the slip. Check it is on, near, and has paper.")
+      }
+    }
+    printClock.postDelayed(late, timeoutMs.toLong())
+    printThreads.execute {
+      try {
+        connection.write(Base64.decode(data, Base64.DEFAULT))
+        if (told.compareAndSet(false, true)) promise.resolve(true)
+      } catch (e: Throwable) {
+        if (told.compareAndSet(false, true)) promise.reject("WRITE_FAILED", "The printer stopped accepting data. Check it is on and in range.")
+      } finally {
+        printClock.removeCallbacks(late)
+      }
+    }
   }
 
   /**
@@ -649,8 +751,9 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
         else -> return false
       }
       if (key == "enter") {
-        val multiLine = (focus.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
-        if (!takeEnter || multiLine) {
+        // A bill box says so itself (setTakeEnter), whichever kind it is: the name box is a wrapping one
+        // since build 96, and its Enter went to JavaScript and to the box as well.
+        if (!takeEnter) {
           if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) instance?.emitKey(key)
           return false
         }
@@ -788,7 +891,7 @@ function writeSources(projectRoot, appPackage) {
 
 function withStylus(config) {
   // Required here, not at the top, so the pure transforms above can be tested without expo.
-  const { withDangerousMod, withMainActivity, withMainApplication } = require('expo/config-plugins');
+  const { withAndroidManifest, withDangerousMod, withMainActivity, withMainApplication } = require('expo/config-plugins');
   const appPackage = (config.android && config.android.package) || 'com.shridhar.billing';
   config = withDangerousMod(config, ['android', (cfg) => {
     writeSources(cfg.modRequest.projectRoot, appPackage);
@@ -804,10 +907,36 @@ function withStylus(config) {
     cfg.modResults.contents = addToMainApplication(cfg.modResults.contents, appPackage);
     return cfg;
   });
+  config = withAndroidManifest(config, (cfg) => {
+    for (const app of cfg.modResults.manifest.application || []) {
+      for (const a of app.activity || []) {
+        if (a.$['android:name'] === '.MainActivity') {
+          a.$['android:configChanges'] = mergeConfigChanges(a.$['android:configChanges']);
+        }
+      }
+    }
+    return cfg;
+  });
   return config;
 }
 
+/**
+ * Brings an android/ folder made by an earlier prebuild up to this plugin: the Kotlin sources and
+ * the manifest. build-apk.sh runs it, since it only prebuilds when the folder is missing.
+ */
+function refreshAndroid(projectRoot, appPackage) {
+  writeSources(projectRoot, appPackage);
+  const file = path.join(projectRoot, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  const old = fs.readFileSync(file, 'utf8');
+  const next = patchManifest(old);
+  if (next !== old) fs.writeFileSync(file, next);
+}
+
 module.exports = withStylus;
+module.exports.CONFIG_CHANGES = CONFIG_CHANGES;
+module.exports.mergeConfigChanges = mergeConfigChanges;
+module.exports.patchManifest = patchManifest;
+module.exports.refreshAndroid = refreshAndroid;
 module.exports.addToMainActivity = addToMainActivity;
 module.exports.addToMainApplication = addToMainApplication;
 module.exports.KEY_MARK = KEY_MARK;

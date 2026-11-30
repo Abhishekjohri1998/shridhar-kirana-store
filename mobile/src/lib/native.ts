@@ -21,6 +21,8 @@ type ShridharNative = {
   refreshHandwriting?: () => void;
   /** Absent in builds before 87. */
   setScanCatch?: (on: boolean) => void;
+  /** Absent in builds before 97. */
+  printWrite?: (address: string, base64: string, timeoutMs: number) => Promise<boolean>;
 };
 
 const mod: ShridharNative | undefined =

@@ -247,6 +247,8 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
      last one. Neither is repeated on later loads, so stock's own sign-out keeps working. */
   const [firstLoad, setFirstLoad] = useState<{ hash: string; forget: boolean; needPhone: boolean } | null>(null);
   const firstDone = useRef(false);
+  /** Bumped when Android kills the page to save memory: a fresh one opens in its place (build 97). */
+  const [page, setPage] = useState(0);
   /** The session the window itself reported, so adopting it does not reload the window. */
   const fromWindow = useRef<string | null>(null);
   const activeRef = useRef(active);
@@ -511,8 +513,12 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   return (
     <View style={styles.fill}>
       <WebView
+        key={page}
         ref={web}
-        source={{ uri: firstLoad.hash ? url + '/' + firstLoad.hash : url }}
+        // Killed by Android (memory) or crashed, the window stays blank or frozen for good: open
+        // it again, on the stock page it was on.
+        onRenderProcessGone={() => { setLoading(true); setPage((n) => n + 1); }}
+        source={{ uri: page > 0 ? reloadTarget(lastUrl.current, url) || url : firstLoad.hash ? url + '/' + firstLoad.hash : url }}
         style={styles.fill}
         domStorageEnabled
         javaScriptEnabled

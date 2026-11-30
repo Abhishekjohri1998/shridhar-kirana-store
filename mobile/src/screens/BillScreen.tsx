@@ -14,7 +14,7 @@ import {
 import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
 import { Dialog } from '../components/Dialog';
 import { ScrollPad } from '../components/ScrollPad';
-import { InkPad, type InkPadHandle } from '../components/InkPad';
+import { InkPad } from '../components/InkPad';
 import { ReceiptView } from '../components/ReceiptView';
 import { Button, ErrorText } from '../components/ui';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -234,8 +234,6 @@ export function BillScreen() {
       pickUnitAt(unitMenuAt, unitMenuLine, unitHi);
     }
   };
-  /** One writing strip per line, so a row's undo button can reach its own strokes. */
-  const pads = useRef<Record<string, InkPadHandle | null>>({});
   /** The same, for the price boxes, so one line's price can hand on to the next one's. */
   const prices = useRef<Record<string, TextInput | null>>({});
   /** And for the item boxes, so a list can be typed straight down without touching the glass. */
@@ -515,17 +513,28 @@ export function BillScreen() {
     const index = shop.cart.findIndex((l) => l.itemId === id);
     if (index >= 0) goToNextName(index);
   };
+  /** "₹110 at ₹10 = 11 pc", under a line whose price has said its quantity (build 97). */
+  const priceNote = (line: BillLine): string => {
+    const n = stock.noteFor(line);
+    if (!n) return '';
+    const u = line.unit || FALLBACK_UNIT;
+    // "3 x 500g", never "3 500g".
+    const unit = u >= '0' && u < ':' ? '× ' + u : u;
+    const said = t('bill.qtyForPrice', { total: money(n.total), rate: rateText(n.at), qty: String(n.qty), unit });
+    return n.over > 0 ? said + ' · ' + t('bill.qtyOver', { over: money(n.over) }) : said;
+  };
+
   /** The rate box of a typed line: the price box then shows quantity x rate. */
   const onRate = (index: number, key: string, text: string) => {
     setRateBox((prev) => ({ ...prev, [key]: text }));
     const line = shop.cart[index];
-    if (line) stock.onRateTyped(line);
+    if (!line) return;
     if (text.trim() === '') {
-      shop.setLineRate(index, 0);
+      stock.onLineRate(index, line, null);
       return;
     }
     const parsed = parsePrice(text);
-    if (parsed.ok) shop.setLineRate(index, parsed.value);
+    if (parsed.ok) stock.onLineRate(index, line, parsed.value);
   };
   /** Enter in a price box: down to the next price. */
   const submitPrice = (index: number) => {
@@ -640,14 +649,15 @@ export function BillScreen() {
   const onPrice = (index: number, key: string, text: string) => {
     setPriceText((prev) => ({ ...prev, [key]: text }));
     const line = shop.cart[index];
-    if (line) stock.onRateTyped(line);
-    if (text.trim() === '') {
-      shop.setLineRate(index, 0);
-      return;
-    }
-    // The box holds the line total (qty x rate); typing one sets the rate from it.
+    if (!line) return;
+    // The box holds the line total (qty x rate). On a written line typing one sets the rate from it;
+    // on a typed one with its rate known it says how many come for it (build 97).
+    const empty = text.trim() === '';
     const parsed = parsePrice(text);
-    if (parsed.ok) shop.setLineTotal(index, parsed.value);
+    if (!empty && !parsed.ok) return;
+    if (isTyping(line)) stock.onPriceTyped(index, line, parsed.ok && !empty ? parsed.value : null);
+    else if (parsed.ok && !empty) shop.setLineTotal(index, parsed.value);
+    else shop.setLineRate(index, 0);
   };
 
   /**
@@ -1171,7 +1181,7 @@ export function BillScreen() {
                       <View style={styles.stripRow}>
                       <View style={{ flex: 1, maxWidth: stripH * stripAspect * STRIP_LONG }}>
                       <InkPad
-                        ref={(handle) => { pads.current[line.itemId] = handle; }}
+                        slot={line.itemId + '#' + index}
                         variant="line"
                         // Shorter than it was: nobody wrote in the top half of the old strip,
                         // which is what left the writing sitting below the tick and the price.
@@ -1182,7 +1192,7 @@ export function BillScreen() {
                         erasing={erasing === line.itemId}
                         onBegin={() => {
                           setView('items');
-                          if (erasing && erasing !== line.itemId) setErasing(null);
+                          setErasing((e) => (e && e !== line.itemId ? null : e));
                         }}
                         label={t('bill.writeLine', { n: index + 1 })}
                         undoLabel=""
@@ -1199,14 +1209,15 @@ export function BillScreen() {
                         <View key={s} style={[styles.moreStrip, styles.stripRow]}>
                           <View style={{ flex: 1, maxWidth: stripH * stripAspect * STRIP_LONG }}>
                             <InkPad
+                              slot={line.itemId + '#' + index + '#' + s}
                               variant="line"
                               height={stripH}
                               value={extra.strokes.length ? extra : null}
                               onChange={(ink) => shop.setLineMoreInk(index, s, ink)}
                               erasing={erasing === line.itemId}
                               onBegin={() => {
-                                      setView('items');
-                                if (erasing && erasing !== line.itemId) setErasing(null);
+                                setView('items');
+                                setErasing((e) => (e && e !== line.itemId ? null : e));
                               }}
                                     label={t('bill.writeLine', { n: index + 1 })}
                               undoLabel=""
@@ -1426,6 +1437,9 @@ export function BillScreen() {
                           </View>
                         ))}
                       </ScrollView>
+                    ) : null}
+                    {stock.noteFor(line) ? (
+                      <Text style={styles.priceNote}>{priceNote(line)}</Text>
                     ) : null}
                     {stock.warnFor(line) ? (
                       <Text style={styles.stockWarn}>
@@ -1960,6 +1974,7 @@ const styles = StyleSheet.create({
   stockChipTextOn: { color: C.accentInk },
   stockUnitMenu: { padding: 8 },
   stockWarn: { ...TYPE.hint, color: C.gold, marginTop: 2 },
+  priceNote: { ...TYPE.hint, color: C.accentDeep, fontWeight: '700', marginTop: 2 },
 
   foot: {
     backgroundColor: C.card,

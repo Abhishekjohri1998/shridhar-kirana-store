@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import Svg, { Line, Path } from 'react-native-svg';
@@ -60,9 +60,22 @@ type InkPadProps = {
   erasing?: boolean;
   /** The pen has lifted: the bill lets its list scroll again. See BillScreen. */
   onEnd?: () => void;
+  /**
+   * Which line and strip this is, with its place in the list. Given one, the strip is drawn again
+   * only when it, its ink, its size or the eraser changes -- not for every key typed elsewhere on
+   * the bill, which redrew every stroke of every line (build 97). The callbacks must then depend
+   * on nothing but the line's place.
+   */
+  slot?: string;
 };
 
-export const InkPad = forwardRef<InkPadHandle, InkPadProps>(function InkPad({
+/** Nothing this strip shows or writes to has changed. */
+function sameStrip(a: InkPadProps, b: InkPadProps): boolean {
+  return a.slot != null && a.slot === b.slot && a.value === b.value && a.height === b.height
+    && a.erasing === b.erasing && a.variant === b.variant && a.label === b.label;
+}
+
+const InkPadBase = forwardRef<InkPadHandle, InkPadProps>(function InkPad({
   onChange, height = 150, label, undoLabel, clearLabel, hint, strokeCount,
   variant = 'pad', value, onBegin, erasing = false, onEnd,
 }, ref) {
@@ -305,7 +318,15 @@ export const InkPad = forwardRef<InkPadHandle, InkPadProps>(function InkPad({
    * point of the stroke in progress is what makes writing feel like it is dragging. Only the
    * live stroke changes between frames now.
    */
-  const finishedPaths = useMemo(() => strokes.map(asPath), [strokes, asPath]);
+  const finished = useMemo(
+    () => strokes.map((points, i) => {
+      const d = asPath(points);
+      return d ? (
+        <Path key={i} d={d} stroke="#000" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      ) : null;
+    }),
+    [strokes, asPath],
+  );
   const livePath = current.length > 0 ? asPath(current) : null;
 
   const surface = (
@@ -321,19 +342,10 @@ export const InkPad = forwardRef<InkPadHandle, InkPadProps>(function InkPad({
       >
         <Svg style={StyleSheet.absoluteFill}>
           <Line x1={8} y1={height * 0.72} x2="98%" y2={height * 0.72} stroke={C.line} strokeWidth={1} />
-          {[...finishedPaths, ...(livePath ? [livePath] : [])].map((d, i) =>
-            d ? (
-              <Path
-                key={i}
-                d={d}
-                stroke="#000"
-                strokeWidth={STROKE_WIDTH}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                fill="none"
-              />
-            ) : null,
-          )}
+          {finished}
+          {livePath ? (
+            <Path d={livePath} stroke="#000" strokeWidth={STROKE_WIDTH} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          ) : null}
         </Svg>
       </View>
     </GestureDetector>
@@ -372,6 +384,8 @@ export const InkPad = forwardRef<InkPadHandle, InkPadProps>(function InkPad({
     </View>
   );
 });
+
+export const InkPad = memo(InkPadBase, sameStrip) as typeof InkPadBase;
 
 const styles = StyleSheet.create({
   label: { fontSize: 12, color: C.soft, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.6 },

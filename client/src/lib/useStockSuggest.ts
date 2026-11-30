@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FALLBACK_UNIT, bestMatch, lastPriceApplies, lineHasSomething, pickRate, stockQueryOf, pickUnitOf } from '@shridhar/shared';
-import type { BillLine, StockItem, StockUnit } from '@shridhar/shared';
+import {
+  FALLBACK_UNIT, bestMatch, lastPriceApplies, lineHasSomething, pickRate, qtyForPrice, qtyUntouched, rateForTotal, stockQueryOf, pickUnitOf,
+} from '@shridhar/shared';
+import type { BillLine, KnownRate, PriceMemory, StockItem, StockUnit } from '@shridhar/shared';
 import { api } from './api';
 import { useShop } from './useShop';
+
+/** How long Enter waits for a slow stock before moving on; its answer fills the line when it comes. */
+const ENTER_WAIT_MS = 1500;
 
 /**
  * The stock app's help while a line is typed: matching items under the name box, and the rate
@@ -78,6 +83,29 @@ export function useStockSuggest() {
   /** Each picked line's units, for its unit menu. Lost on a reload; loadUnits asks stock again. */
   const [units, setUnits] = useState<Record<string, StockUnit[]>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  /**
+   * What has been typed on each line's quantity, rate and price (shared/src/priceQty.ts), so a price
+   * can say the quantity. The note is what the line under the boxes says about it.
+   */
+  const memory = useRef<Record<string, PriceMemory>>({});
+  const remember = (key: string, patch: PriceMemory) => { memory.current[key] = { ...memory.current[key], ...patch }; };
+  const [priceNote, setPriceNote] = useState<Record<string, { total: number; at: number; qty: number; over: number }>>({});
+  const dropNote = (key: string) => setPriceNote((m) => {
+    if (!(key in m)) return m;
+    const { [key]: _gone, ...rest } = m;
+    return rest;
+  });
+  /** Lines filled on this screen, as against ones that came with a saved bill or a quotation. */
+  const filledHere = useRef(new Set<string>());
+  /**
+   * Whether a price may set this line's quantity. Never on a line of a saved bill being edited, or of
+   * a quotation being billed: that quantity was decided when it was saved.
+   */
+  const mayCount = (line: BillLine): boolean =>
+    qtyUntouched(memory.current[line.itemId], line.qty)
+    && (filledHere.current.has(line.itemId) || !(shop.editing || shop.fromQuotation != null));
+  /** The line was filled afresh: nothing typed on it counts any more. */
+  const forgetPrice = (key: string) => { delete memory.current[key]; dropNote(key); };
   const cart = useRef(shop.cart);
   cart.current = shop.cart;
 
@@ -100,6 +128,18 @@ export function useStockSuggest() {
     });
   }, [items]);
 
+  /**
+   * The suggestions go, unless the cursor has already moved on and they are another line's (a slow
+   * answer, see pickBest).
+   */
+  const queryKey = useRef<string | null>(null);
+  queryKey.current = query?.key ?? null;
+  const closeFor = (key: string) => {
+    if (queryKey.current != null && queryKey.current !== key) return;
+    setQuery(null);
+    setItems([]);
+  };
+
   /** Items stock found again for a line it was not picked for, by the line's itemId. */
   const found = useRef<Record<string, StockItem>>({});
 
@@ -116,13 +156,17 @@ export function useStockSuggest() {
       // The slab the line's quantity is in (1 for a new line), not the unit's base price.
       rate: pickRate(unit, qty),
     });
-    if (typed) shop.setLineQty(index, typed);
+    forgetPrice(line.itemId);
+    filledHere.current.add(line.itemId);
+    if (typed) {
+      shop.setLineQty(index, typed);
+      remember(line.itemId, { qtyByHand: true });
+    } else if (line.qty > 0 && line.qty !== 1) remember(line.itemId, { qtyByHand: true });
     handRate.current.delete(line.itemId);
     setUnits((m) => ({ ...m, [line.itemId]: Array.isArray(item.units) ? item.units : [] }));
     setBounds((b) => ({ ...b, [line.itemId]: { min: unit.min, max: unit.max } }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));
-    setQuery(null);
-    setItems([]);
+    closeFor(line.itemId);
     bumpPrice(line.itemId);
     // Stock's own quote for this quantity -- qty 1 too, where a slab starting at 1 sets the rate --
     // straight away. A stock item is priced by stock alone: the range price wins over the price it
@@ -146,6 +190,10 @@ export function useStockSuggest() {
         const at = cart.current.findIndex((l) => l.itemId === key);
         const line = cart.current[at];
         if (!line || !lastPriceApplies(line, asked, priceSeq.current[key] ?? 0, handRate.current.has(key))) return;
+        // A price typed meanwhile is the shopkeeper's, and stays.
+        if (memory.current[key]?.total != null) return;
+        // A rate the shop knows: a price typed after it can say the quantity.
+        remember(key, { rate: r.rate });
         if (r.rate !== line.rate) shop.setLineRate(at, r.rate);
       })
       .catch(() => undefined);
@@ -161,8 +209,7 @@ export function useStockSuggest() {
     shop.pickStockItem(index, {
       nameEn: line.stockItemId ? '' : line.nameEn, nameKn: typed ?? line.nameKn, unit: FALLBACK_UNIT, rate: line.rate,
     });
-    setQuery(null);
-    setItems([]);
+    closeFor(line.itemId);
     bumpPrice(line.itemId);
     fillLastPrice(line.itemId, name, FALLBACK_UNIT);
     return true;
@@ -175,12 +222,29 @@ export function useStockSuggest() {
    * Resolves to whether the line was filled.
    */
   const pickBest = async (index: number, line: BillLine, typed: string): Promise<boolean> => {
+    // A slow answer never holds the cursor: the line is filled when it comes (build 97).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ENTER_WAIT_MS); });
+    try {
+      return await Promise.race([pickWhenFound(index, line, typed), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const pickWhenFound = async (index: number, line: BillLine, typed: string): Promise<boolean> => {
     if (!typed.trim()) return false;
     let list = query?.key === line.itemId && query.q === typed ? items : [];
     if (on && !list.length && typed.trim().length >= 2) {
       list = await api.stockItems(typed.trim())
         .then((r) => (Array.isArray(r.items) ? r.items : []))
         .catch(() => [] as StockItem[]);
+      // Where the line is now, and still what was asked about: lines above may have gone, or the
+      // shopkeeper may have written something else in it, while stock was answering.
+      const at = cart.current.findIndex((l) => l.itemId === line.itemId);
+      const here = cart.current[at];
+      if (!here || here.stockItemId !== line.stockItemId || here.nameKn !== line.nameKn) return false;
+      index = at;
+      line = here;
     }
     const chosen = (highlight >= 0 && list === items && items[highlight]) || bestMatch(list, typed);
     const unit = chosen ? pickUnitOf(chosen) : undefined;
@@ -207,6 +271,8 @@ export function useStockSuggest() {
       if (same >= 0) {
         const l = lines[same]!;
         const qty = (l.qty > 0 ? l.qty : 0) + 1;
+        // One more of it, whatever a price had said: the price grows by one.
+        forgetPrice(l.itemId);
         onQty(same, l, qty);
         return { more: true, qty, key: l.itemId };
       }
@@ -272,6 +338,15 @@ export function useStockSuggest() {
     setBounds((b) => ({ ...b, [line.itemId]: { min: unit.min, max: unit.max } }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));
     bumpPrice(line.itemId);
+    // A price was typed and the quantity came from it: the same money, in the new unit.
+    const mem = memory.current[line.itemId];
+    if (mem?.auto && !mem.qtyByHand && mem.total) {
+      memory.current[line.itemId] = { total: mem.total, auto: true };
+      setPriced(index, { ...line, unit: unit.code }, mem.total);
+      return;
+    }
+    // The rate typed was for the unit it was typed in.
+    if (mem) { delete mem.rate; delete mem.before; }
     if (!mine && on) requote(line.itemId, line.stockItemId, unit.code, line.qty > 0 ? line.qty : 1);
   };
 
@@ -281,6 +356,7 @@ export function useStockSuggest() {
     shop.pickStockItem(index, { nameEn: line.nameEn, nameKn: line.nameKn, unit: FALLBACK_UNIT, rate: line.rate });
     setBounds((b) => ({ ...b, [line.itemId]: {} }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));
+    forgetPrice(line.itemId);
   };
 
   /**
@@ -308,6 +384,14 @@ export function useStockSuggest() {
 
   const onQty = (index: number, line: BillLine, qty: number) => {
     if (!(qty > 0)) return;
+    const mem = memory.current[line.itemId];
+    remember(line.itemId, { qtyByHand: true });
+    dropNote(line.itemId);
+    if (mem?.auto && mem.total) {
+      // The price had said the quantity; this many for that same price, then: 12 for 110.
+      shop.setLineSale(index, qty, rateForTotal(mem.total, qty));
+      return;
+    }
     shop.setLineQty(index, qty);
     if (on && line.stockItemId && line.unit && !handRate.current.has(line.itemId)) {
       requote(line.itemId, line.stockItemId, line.unit, qty);
@@ -317,6 +401,103 @@ export function useStockSuggest() {
   /** The shopkeeper typed a price on a picked line: from now on it is theirs, not stock's. */
   const onRateTyped = (line: BillLine) => {
     if (line.stockItemId) handRate.current.add(line.itemId);
+  };
+
+  /** The rate a line is known by: typed, else its unit's in stock, else what it was filled with. */
+  const knownRate = (line: BillLine): KnownRate | null => {
+    const mem = memory.current[line.itemId];
+    if (mem?.rate && mem.rate > 0) return { rate: mem.rate };
+    if (!line.stockItemId) return null;
+    const unit = units[line.itemId]?.find((u) => u.code === line.unit);
+    if (unit) {
+      const rate = pickRate(unit, 1);
+      if (rate > 0) return { rate, basePrice: unit.basePrice, slabs: unit.slabs };
+    }
+    // Before any price was typed, the line's own rate is the one it was filled with.
+    if (mem?.total == null && mem?.before == null && line.rate > 0) remember(line.itemId, { before: line.rate });
+    const before = memory.current[line.itemId]?.before;
+    return before ? { rate: before } : null;
+  };
+
+  /** A price on a line whose quantity nobody has touched: the quantity that comes for it. */
+  const setPriced = (index: number, line: BillLine, total: number): void => {
+    const known = knownRate(line);
+    const got = known ? qtyForPrice(total, known, line.unit, shop.settings.roundTo ?? 0) : null;
+    if (!got) {
+      // Not even one comes for it, or no rate is known: the price of what is on the line.
+      const was = memory.current[line.itemId]?.auto === true;
+      remember(line.itemId, { total, auto: false });
+      dropNote(line.itemId);
+      if (was) shop.setLineSale(index, 1, total);
+      else shop.setLineTotal(index, total);
+      return;
+    }
+    remember(line.itemId, { total, auto: true });
+    shop.setLineSale(index, got.qty, got.rate);
+    // One of it at a price of the shopkeeper's own: nothing to say.
+    if (got.qty === 1 && got.rate !== got.at) dropNote(line.itemId);
+    else setPriceNote((m) => ({ ...m, [line.itemId]: { total, at: got.at, qty: got.qty, over: got.over } }));
+  };
+
+  /**
+   * A price typed on a typed line (null: the box was emptied). With the rate known and the quantity
+   * left alone it says how many come for it; otherwise it is the price of what is on the line, and
+   * the rate follows.
+   */
+  const onPriceTyped = (index: number, line: BillLine, total: number | null) => {
+    onRateTyped(line);
+    const mem = memory.current[line.itemId];
+    if (total == null) {
+      if (mem?.total == null) knownRate(line); // what it was filled with, before it goes
+      dropNote(line.itemId);
+      if (mem?.auto && !mem.qtyByHand) shop.setLineQty(index, 1);
+      remember(line.itemId, { total: undefined, auto: false });
+      shop.setLineRate(index, 0);
+      return;
+    }
+    if (total > 0 && mayCount(line)) {
+      setPriced(index, line, total);
+      return;
+    }
+    remember(line.itemId, { total });
+    dropNote(line.itemId);
+    shop.setLineTotal(index, total);
+  };
+
+  /**
+   * A rate typed on a typed line (null: emptied). When a price was typed first and the quantity
+   * left alone, the price stays and the quantity is worked out; otherwise the price is quantity x
+   * rate, as it always was.
+   */
+  const onLineRate = (index: number, line: BillLine, rate: number | null) => {
+    onRateTyped(line);
+    const mem = memory.current[line.itemId];
+    if (rate == null) {
+      if (mem) delete mem.rate;
+      dropNote(line.itemId);
+      shop.setLineRate(index, 0);
+      return;
+    }
+    remember(line.itemId, { rate });
+    if (rate > 0 && mem?.total && mayCount(line)) {
+      const got = qtyForPrice(mem.total, { rate }, line.unit, shop.settings.roundTo ?? 0);
+      // One of it, at a price that is not its rate: the rate box is being used to set the price.
+      if (got && (got.qty !== 1 || got.rate === rate)) {
+        setPriced(index, line, mem.total);
+        return;
+      }
+    }
+    const m = memory.current[line.itemId]!;
+    delete m.total;
+    delete m.auto;
+    dropNote(line.itemId);
+    shop.setLineRate(index, rate);
+  };
+
+  /** What the line under the boxes says once a price has said the quantity, or null. */
+  const noteFor = (line: BillLine) => {
+    const n = priceNote[line.itemId];
+    return n && n.qty === line.qty ? n : null;
   };
 
   /** Outside the unit's usual range, by the shopkeeper's price or by stock's own quote. */
@@ -350,7 +531,9 @@ export function useStockSuggest() {
     loadUnits,
     changeUnit,
     onQty,
-    onRateTyped,
+    onPriceTyped,
+    onLineRate,
+    noteFor,
     warnFor,
   };
 }

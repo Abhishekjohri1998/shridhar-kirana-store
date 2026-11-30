@@ -114,8 +114,8 @@ check('emits hwKey for the keyboard', mod.includes('.emit("hwKey", map)'));
 check('only for a text box', mod.includes('if (focus !is EditText) return false'));
 check('Up, Down and Enter', ['KEYCODE_DPAD_UP','KEYCODE_DPAD_DOWN','KEYCODE_ENTER'].every((k) => mod.includes(k)));
 check('arrows kept only while a list is open', mod.includes('return suggestOpen'));
-check('Enter used up only while a bill box owns it (build 62)', mod.includes('if (!takeEnter || multiLine) {') && mod.includes('fun setTakeEnter(on: Boolean)'));
-check('never in a multi-line box', mod.includes('InputType.TYPE_TEXT_FLAG_MULTI_LINE'));
+check('Enter used up only while a bill box owns it (build 62)', mod.includes('if (!takeEnter) {') && mod.includes('fun setTakeEnter(on: Boolean)'));
+check('the wrapping name box too (build 97: its Enter came twice since it wrapped)', !mod.includes('TYPE_TEXT_FLAG_MULTI_LINE'));
 check('Enter emitted once per press, not on repeats', mod.includes('ev.repeatCount == 0) instance?.emitKey(key)'));
 check('JS can say the list is open', mod.includes('@ReactMethod fun setSuggestOpen(open: Boolean)'));
 
@@ -142,7 +142,7 @@ for (const k of ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'P
 }
 check('modifier order is Ctrl, Shift, Alt as in JS', mod.includes('(if (ctrl) "Ctrl+" else "") + (if (shift) "Shift+" else "") + (if (alt) "Alt+" else "") + key'));
 check('arrows kept from a bill box only with shortcuts on', mod.includes('return suggestOpen || (shortcutLevel >= 2 && takeEnter)'));
-check('Enter handling unchanged', mod.includes('if (!takeEnter || multiLine) {'));
+check('Enter handling unchanged', mod.includes('if (!takeEnter) {'));
 try {
   const shared = require(path.join(__dirname, '..', 'shared', 'dist', 'cjs', 'index.js'));
   const js = shared.SHORTCUTS.filter((s) => !s.global).map((s) => s.chord).sort();

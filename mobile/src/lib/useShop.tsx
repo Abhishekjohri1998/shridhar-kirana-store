@@ -22,6 +22,13 @@ import {
   type CustomerInput, type StoredPerson,
 } from './api';
 
+/**
+ * Whether somebody has signed in since this app was opened. Kept outside React: if Android remakes
+ * the screen while the app stays open (a keyboard or scanner connecting used to), everything below
+ * starts over, and it must not ask for the PIN again. A new process starts at false and does.
+ */
+let signedInSinceOpened = false;
+
 const CACHE_KEY = 'shridhar.cache';
 /* One key per parked bill, and a small index saying which exist and which is showing.
  *
@@ -170,6 +177,8 @@ type Shop = {
   setLineRate: (index: number, rate: number) => void;
   /** The line total typed in the price box: the rate becomes total / qty, and qty stays (1 if none). */
   setLineTotal: (index: number, total: number) => void;
+  /** Quantity and rate together: a price typed on a line whose rate is known (build 97). */
+  setLineSale: (index: number, qty: number, rate: number) => void;
   setLineName: (index: number, name: string) => void;
   setLineGiven: (index: number, given: boolean) => void;
   /** Another line of writing for the same item, under its first. At most two more. */
@@ -860,7 +869,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         setPerson(who.person);
         setStockToken(start.stockToken);
         // A new process with a saved session: sign in before anything (Stock included) shows.
-        setLocked(start.locked);
+        if (!signedInSinceOpened) setLocked(start.locked);
       }
       if (start.refreshBilling) {
         // Quietly, in the last week of the token: a fresh 30 days, or nothing changes.
@@ -908,6 +917,11 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       alive = false;
     };
   }, [loadEverything]);
+
+  const inNow = signedIn || (person != null && person.role !== 'admin');
+  useEffect(() => {
+    if (ready) signedInSinceOpened = inNow && !locked;
+  }, [ready, inNow, locked]);
 
   const saveServerUrl = useCallback(async (url: string) => {
     const saved = await setServerUrl(url);
@@ -1138,6 +1152,16 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       const existing = next[index];
       if (!existing) return prev;
       next[index] = { ...existing, rate };
+      return next;
+    });
+  }, []);
+
+  const setLineSale = useCallback((index: number, qty: number, rate: number) => {
+    setCart((prev) => {
+      const existing = prev[index];
+      if (!existing || !(qty > 0) || (existing.qty === qty && existing.rate === rate)) return prev;
+      const next = [...prev];
+      next[index] = { ...existing, qty, rate };
       return next;
     });
   }, []);
@@ -1454,7 +1478,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken: locked ? null : stockToken, stockOnly, signInPerson, switchUser, pinMode, setPinMode, keepStockToken, renewStockToken,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
@@ -1468,7 +1492,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames, lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken, stockOnly, signInPerson, switchUser, pinMode, keepStockToken, renewStockToken,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,
@@ -1496,6 +1520,19 @@ export function useKeepFresh(active: boolean): void {
     }, SCREEN_REFRESH_MS);
     return () => clearInterval(timer);
   }, [on, refresh]);
+}
+
+/**
+ * A tab that is mounted but not showing keeps the shop as it last saw it, so it is not drawn again
+ * for every key and pen stroke on the bill (build 97): Customers, History and Settings were, whole
+ * lists and all, and that is what made writing lag and the app seem stuck. It catches up the moment
+ * it shows.
+ */
+export function ShopGate({ active, children }: { active: boolean; children: ReactNode }) {
+  const live = useContext(Ctx);
+  const held = useRef(live);
+  if (active) held.current = live;
+  return <Ctx.Provider value={held.current}>{children}</Ctx.Provider>;
 }
 
 export function useShop(): Shop {

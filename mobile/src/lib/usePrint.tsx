@@ -246,6 +246,14 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** As ShopGate: a tab that is not showing keeps the printer as it last saw it. */
+export function PrintGate({ active, children }: { active: boolean; children: ReactNode }) {
+  const live = useContext(Ctx);
+  const held = useRef(live);
+  if (active) held.current = live;
+  return <Ctx.Provider value={held.current}>{children}</Ctx.Provider>;
+}
+
 export function usePrint(): PrintApi {
   const api = useContext(Ctx);
   if (!api) throw new Error('usePrint must be used inside PrintProvider');

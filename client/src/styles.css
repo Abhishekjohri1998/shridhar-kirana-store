@@ -1938,3 +1938,6 @@ select.input {
 .calc-answer { margin: 0; font-weight: 700; color: var(--ink-900); text-align: right; }
 .calc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .calc-keys .pay-all { align-self: stretch; }
+
+/* A price that has said its quantity: "110 at 10 = 11 pc". */
+.price-note { display: block; margin-top: 2px; font-size: 0.82rem; font-weight: 700; color: var(--brand-700); }

@@ -50,6 +50,14 @@ comes off the next bill (`advanceFor`, `Bill.advance`, saved by the server). `Se
 (`receiptLangOf`) sets the paper's language apart from the app's. Shared bills are an A4 PDF
 (`shared/src/billPdf.ts`). Item search splits a typed quantity off the name (`stockQueryOf`).
 
+**Build 97:** a price typed on a typed line whose rate is known and whose quantity nobody touched
+says the quantity (`shared/src/priceQty.ts`, `onPriceTyped` / `onLineRate` in both `useStockSuggest.ts`
+copies); a quantity typed after that keeps the price and moves the rate. Written lines never. A scanner
+connecting is an Android configuration change: `CONFIG_CHANGES` in `withStylus.js` must list it or the
+activity restarts; `signedInSinceOpened` keeps a remade screen from asking for the PIN. Slips go through
+the native `printWrite` (own thread, time limit): the library's own write blocks the thread that lays out
+every screen. Hidden tabs are frozen with `ShopGate`/`PrintGate`, and `InkPad` redraws only for its `slot`.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator, Alert, Animated, Easing, Pressable, StatusBar, StyleSheet, Text, View,
 } from 'react-native';
@@ -12,8 +12,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { money, pickLang, shortcutFor, type MsgKey } from '@shridhar/shared';
 import { Mark, SECTION_ICONS } from './src/components/Icons';
 import { onHardwareShortcut, setScanCatch, setShortcuts } from './src/lib/native';
-import { PrintProvider } from './src/lib/usePrint';
-import { ShopProvider, useKeepFresh, useShop } from './src/lib/useShop';
+import { PrintGate, PrintProvider } from './src/lib/usePrint';
+import { ShopGate, ShopProvider, useKeepFresh, useShop } from './src/lib/useShop';
 import { reportInsets, useHeldInsets } from './src/lib/screenEdges';
 import { BillScreen } from './src/screens/BillScreen';
 import { Calculator } from './src/components/Calculator';
@@ -35,6 +35,22 @@ const TABS = [
 ] as const;
 
 type TabKey = (typeof TABS)[number]['key'];
+
+/* Drawn again only when something of theirs changes, never because the shell around them did. */
+const CustomersTab = memo(CustomersScreen);
+const HistoryTab = memo(HistoryScreen);
+const SettingsTab = memo(SettingsScreen);
+
+/** A tab that stays mounted and sits still while it is not showing (see ShopGate). */
+function StillTab({ active, children }: { active: boolean; children: ReactNode }) {
+  return (
+    <View style={active ? styles.visible : styles.hidden}>
+      <ShopGate active={active}>
+        <PrintGate active={active}>{children}</PrintGate>
+      </ShopGate>
+    </View>
+  );
+}
 
 /**
  * One tab. The icon lifts a hair when its section is the active one -- a pixel of movement, but
@@ -156,6 +172,7 @@ function Shell() {
    * handles everything else.
    */
   const goRef = useRef<(next: TabKey) => void>(() => undefined);
+  const openBill = useCallback(() => goRef.current('bill'), []);
   const working = shop.ready && !!shop.serverUrl && shop.signedIn && !shop.locked && !shop.stockOnly;
   useEffect(() => {
     setShortcuts(!working ? 0 : app === 'billing' && tab === 'bill' ? 2 : 1);
@@ -315,15 +332,15 @@ function Shell() {
           <View style={tab === 'bill' ? styles.visible : styles.hidden}>
             <BillScreen />
           </View>
-          <View style={tab === 'customers' ? styles.visible : styles.hidden}>
-            <CustomersScreen onOpenBill={() => goRef.current('bill')} />
-          </View>
-          <View style={tab === 'history' ? styles.visible : styles.hidden}>
-            <HistoryScreen onOpenBill={() => goRef.current('bill')} />
-          </View>
-          <View style={tab === 'settings' ? styles.visible : styles.hidden}>
-            <SettingsScreen />
-          </View>
+          <StillTab active={tab === 'customers'}>
+            <CustomersTab onOpenBill={openBill} />
+          </StillTab>
+          <StillTab active={tab === 'history'}>
+            <HistoryTab onOpenBill={openBill} />
+          </StillTab>
+          <StillTab active={tab === 'settings'}>
+            <SettingsTab />
+          </StillTab>
         </View>
 
         <View
