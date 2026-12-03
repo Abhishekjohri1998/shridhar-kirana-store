@@ -556,6 +556,41 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
+    editQuotation(no, { lines, customerId, hideNames, note, roundTo }) {
+      return serial(async () => {
+        const at = db.quotations.findIndex((q) => q.no === no);
+        if (at < 0) return 'missing' as const;
+        const old = db.quotations[at]!;
+        if (old.status !== 'open') return 'closed' as const;
+        const exact = billTotal(lines);
+        const total = roundToStep(exact, roundTo ?? 0);
+        const roundOff = round2(total - exact);
+        const row = customerId ? db.customers.find((c) => c.id === customerId) : undefined;
+        const { customer: _c, hideNames: _h, roundOff: _r, ...kept } = old;
+        const next: Quotation = {
+          ...kept,
+          ...(row ? { customer: { id: row.id, name: row.name, nameKn: row.nameKn ?? '', phone: row.phone } } : {}),
+          lines,
+          total,
+          roundTo: roundTo ?? 0,
+          ...(roundOff !== 0 ? { roundOff } : {}),
+          ...(hideNames ? { hideNames: true } : {}),
+          note: note ?? '',
+          rev: (old.rev ?? 1) + 1,
+          editedAt: new Date().toISOString(),
+        };
+        const before = db.quotations;
+        db.quotations = db.quotations.map((q, i) => (i === at ? next : q));
+        try {
+          await flush();
+        } catch (err) {
+          db.quotations = before;
+          throw err;
+        }
+        return { ...next };
+      });
+    },
+
     deleteQuotation(no) {
       return serial(async () => {
         const before = db.quotations.length;

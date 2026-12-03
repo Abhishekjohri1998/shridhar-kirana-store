@@ -228,6 +228,13 @@ export type Quotation = {
   billNo?: number;
   billedAt?: string;
   cancelledAt?: string;
+  /**
+   * Changed in place (History -> Quotations -> Edit): a quotation goes back and forth with the
+   * customer before it is settled, and each change keeps its number. Bumped on each change
+   * (absent = 1, never changed), with when.
+   */
+  rev?: number;
+  editedAt?: string;
   /** The device's id for the save; a second save carrying it is the same quotation. */
   clientId?: string;
   /** In lite lists only: whether the full quotation has handwriting to fetch. */

@@ -1044,6 +1044,42 @@ api.post('/quotations', handler(async (req, res) => {
   res.status(201).json(q);
 }));
 
+/*
+ * A quotation changed in place: the customer asked for another price, one more item, one less.
+ * Same number, so the shop does not end up with a quotation for every round of talks. Only an
+ * open one: a quotation already billed is the bill now, and a cancelled one stays as it was.
+ */
+api.put('/quotations/:no', handler(async (req, res) => {
+  const no = z.coerce.number().int().positive().parse(req.params.no);
+  const body = z
+    .object({
+      lines: z.array(lineBody).min(1).max(200),
+      customerId: z.string().trim().min(1).max(80).optional(),
+      hideNames: z.boolean().optional(),
+      note: z.string().trim().max(200).optional(),
+    })
+    .parse(req.body);
+  if (body.customerId && !(await getRepo().getCustomer(body.customerId))) {
+    throw new HttpError(400, 'That customer is not on file');
+  }
+  const roundTo = await ensureRoundTo();
+  const outcome = await getRepo().editQuotation(no, {
+    lines: savedLines(body.lines, roundTo),
+    ...(body.customerId ? { customerId: body.customerId } : {}),
+    ...(body.hideNames ? { hideNames: true } : {}),
+    ...(body.note ? { note: body.note } : {}),
+    roundTo,
+  });
+  if (outcome === 'missing') throw new HttpError(404, 'No such quotation');
+  if (outcome === 'closed') {
+    const q = await getRepo().getQuotation(no);
+    throw new HttpError(409, q?.status === 'billed'
+      ? 'This quotation is already a bill (#' + (q.billNo ?? '?') + ')'
+      : 'This quotation was cancelled');
+  }
+  res.json(outcome);
+}));
+
 api.post('/quotations/:no/cancel', handler(async (req, res) => {
   const no = z.coerce.number().int().positive().parse(req.params.no);
   const q = await getRepo().getQuotation(no);

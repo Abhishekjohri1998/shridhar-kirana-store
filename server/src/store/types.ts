@@ -222,6 +222,11 @@ export type Repo = {
   createQuotation(input: NewQuotation): Promise<Quotation>;
   /** Marks it billed (with the bill's number) or cancelled. Null when there is no such one. */
   setQuotationStatus(no: number, status: 'billed' | 'cancelled', billNo?: number): Promise<Quotation | null>;
+  /**
+   * A quotation changed in place: new lines, customer, note; the same number. Only an open one:
+   * 'closed' when it is already a bill or cancelled. The customer's figures never move.
+   */
+  editQuotation(no: number, input: Omit<NewQuotation, 'clientId'>): Promise<Quotation | 'missing' | 'closed'>;
   /** Removes one for good. Its number is not given out again. */
   deleteQuotation(no: number): Promise<boolean>;
 

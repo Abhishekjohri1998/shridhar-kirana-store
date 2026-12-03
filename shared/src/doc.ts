@@ -307,7 +307,9 @@ export function quotationAsBill(q: Quotation): Bill {
   return {
     kind: 'quotation',
     no: q.no,
-    at: q.at,
+    // A changed quotation carries the day it was changed: its prices are as on that day.
+    at: q.editedAt ?? q.at,
+    ...(q.rev ? { rev: q.rev } : {}),
     ...(q.customer ? { customer: q.customer } : {}),
     lines: q.lines,
     total: q.total,

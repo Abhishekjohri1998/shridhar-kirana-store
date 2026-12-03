@@ -21,7 +21,7 @@ export function QuotationDialog({
   onClose: () => void;
   /** The list behind should read again: one was cancelled or deleted. */
   onChanged?: () => void;
-  /** "Make bill" opened a bill tab from it; the app goes to the Bill screen. */
+  /** "Make bill" or "Edit" opened a tab from it; the app goes to the Bill screen. */
   onMakeBill?: () => void;
 }) {
   const shop = useShop();
@@ -65,6 +65,20 @@ export function QuotationDialog({
     setBusy(true);
     await run(async () => {
       if (await shop.billFromQuotation(q)) {
+        onClose();
+        onMakeBill?.();
+      } else {
+        setError(t('hist.tooManyTabs'));
+      }
+    }, 'hist.couldNotLoad');
+    setBusy(false);
+  };
+  /** Changed in place (build 98): a tab of its own, as a quotation; Save keeps the number. */
+  const editIt = async () => {
+    if (!q) return;
+    setBusy(true);
+    await run(async () => {
+      if (await shop.editQuotation(q)) {
         onClose();
         onMakeBill?.();
       } else {
@@ -135,7 +149,10 @@ export function QuotationDialog({
       </View>
       {/* Turning it into the sale: a new bill tab with its lines and customer. */}
       {q && q.status === 'open' ? (
-        <Button label={t('hist.makeBill')} disabled={busy || loading} onPress={() => void makeBill()} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button label={'✎ ' + t('hist.editQuote')} tone="plain" disabled={busy || loading} onPress={() => void editIt()} style={{ flex: 1 }} />
+          <Button label={t('hist.makeBill')} disabled={busy || loading} onPress={() => void makeBill()} style={{ flex: 2 }} />
+        </View>
       ) : null}
     </View>
   );

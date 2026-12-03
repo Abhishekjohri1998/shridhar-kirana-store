@@ -52,6 +52,8 @@ export type Draft = {
   kind?: 'quotation';
   /** The quotation this bill was opened from ("Make bill"); marked billed once it is saved. */
   fromQuotation?: number;
+  /** The saved quotation this tab is changing (History -> Quotations -> Edit): Save keeps its number. */
+  editsQuotation?: number;
   /** The saved bill this tab is editing (History -> Edit): Save updates it instead of a new one. */
   editsBill?: EditTarget;
 };
@@ -119,6 +121,7 @@ export function reviveDraft(raw: Draft): Draft {
     givenAt: raw.givenAt && typeof raw.givenAt === 'object' ? raw.givenAt : {},
     kind: raw.kind === 'quotation' ? 'quotation' : undefined,
     fromQuotation: typeof raw.fromQuotation === 'number' && raw.fromQuotation > 0 ? raw.fromQuotation : undefined,
+    editsQuotation: raw.kind === 'quotation' && typeof raw.editsQuotation === 'number' && raw.editsQuotation > 0 ? raw.editsQuotation : undefined,
     editsBill: raw.editsBill && typeof raw.editsBill.no === 'number' && raw.editsBill.no > 0 ? raw.editsBill : undefined,
   };
 }

@@ -146,6 +146,8 @@ const quotationSchema = new Schema<Quotation>(
     billNo: { type: Number, required: false },
     billedAt: { type: String, required: false },
     cancelledAt: { type: String, required: false },
+    rev: { type: Number, required: false },
+    editedAt: { type: String, required: false },
     clientId: { type: String, required: false },
   },
   { versionKey: false },
@@ -800,6 +802,39 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         : { status, cancelledAt: now };
       const doc = await Quotations.findOneAndUpdate({ no }, { $set: set }, { new: true }).lean();
       return doc ? strip(doc as unknown as Quotation) : null;
+    },
+
+    async editQuotation(no, { lines, customerId, hideNames, note, roundTo }) {
+      const old = (await Quotations.findOne({ no }).lean()) as unknown as Quotation | null;
+      if (!old) return 'missing';
+      if (old.status !== 'open') return 'closed';
+      const exact = billTotal(lines);
+      const total = roundToStep(exact, roundTo ?? 0);
+      const roundOff = round2(total - exact);
+      const row = customerId ? ((await Customers.findOne({ id: customerId }).lean()) as unknown as CustomerDoc | null) : null;
+      const set: Record<string, unknown> = {
+        lines,
+        total,
+        roundTo: roundTo ?? 0,
+        note: note ?? '',
+        rev: (old.rev ?? 1) + 1,
+        editedAt: new Date().toISOString(),
+        ...(row ? { customer: { id: row.id, name: row.name, nameKn: row.nameKn ?? '', phone: row.phone } } : {}),
+        ...(roundOff !== 0 ? { roundOff } : {}),
+        ...(hideNames ? { hideNames: true } : {}),
+      };
+      const unset: Record<string, 1> = {
+        ...(row ? {} : { customer: 1 }),
+        ...(roundOff !== 0 ? {} : { roundOff: 1 }),
+        ...(hideNames ? {} : { hideNames: 1 }),
+      };
+      // Only while still open: billed or cancelled meanwhile on another device, it is left alone.
+      const doc = await Quotations.findOneAndUpdate(
+        { no, status: 'open' },
+        { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        { new: true },
+      ).lean();
+      return doc ? strip(doc as unknown as Quotation) : 'closed';
     },
 
     async deleteQuotation(no) {

@@ -117,8 +117,11 @@ export function BillScreen() {
    * shopkeeper the paper never came out, so that one waits to be tapped away.
    */
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** When a save last showed its note: the tab it closes is not the shopkeeper moving on. */
+  const savedAt = useRef(0);
   const showSaved = useCallback((bill: Bill | null) => {
     if (savedTimer.current) clearTimeout(savedTimer.current);
+    if (bill) savedAt.current = Date.now();
     setJustSaved(bill);
     if (bill) savedTimer.current = setTimeout(() => setJustSaved(null), 4000);
   }, []);
@@ -126,10 +129,12 @@ export function BillScreen() {
   /** Which parked bill is being thrown away, once it has something on it worth asking about. */
   const [closing, setClosing] = useState<string | null>(null);
   // Cleared when the shopkeeper moves to another bill: "Bill #14 saved" offering to share a
-  // different bill's slip is worse than not offering at all.
+  // different bill's slip is worse than not offering at all. Not when the save itself closed the
+  // tab (build 98): saved from a second tab, the note -- Share, WhatsApp -- went before it was seen.
   useEffect(() => {
-    showSaved(null);
     setView('items');
+    if (Date.now() - savedAt.current < 2000) return;
+    showSaved(null);
   }, [shop.activeDraftId, showSaved]);
   const [preview, setPreview] = useState<Bill | null>(null);
   /** Price text per line, so half-typed values like "12." survive keystrokes. */
@@ -717,7 +722,7 @@ export function BillScreen() {
     // A quotation previews as it will print: headed QUOTATION, its own next number, nothing
     // paid, no balance.
     ...(shop.quotationMode
-      ? { kind: 'quotation' as const, no: nextQuoteNo, paid: 0, balance: 0, previousBalance: 0, showBalance: false }
+      ? { kind: 'quotation' as const, no: shop.editingQuotation ?? nextQuoteNo, paid: 0, balance: 0, previousBalance: 0, showBalance: false }
       : {}),
   });
 
@@ -960,7 +965,7 @@ export function BillScreen() {
             <View key={d.id} style={[styles.tab, on && styles.tabOn]}>
               <Pressable onPress={() => shop.switchBill(d.id)} style={styles.tabFace}>
                 <Text style={[styles.tabLabel, on && styles.tabLabelOn]} numberOfLines={1}>
-                  {(d.kind === 'quotation' ? '📝 ' : '') + label}
+                  {(d.kind === 'quotation' ? '📝 ' + (d.editsQuotation ? '#' + d.editsQuotation + ' ' : '') : '') + label}
                 </Text>
                 {total > 0 ? (
                   <Text style={[styles.tabTotal, on && styles.tabLabelOn]}>{money(total)}</Text>
@@ -1034,7 +1039,10 @@ export function BillScreen() {
             the moment they are still at the counter. */}
         {justSaved ? (
           <View style={styles.savedRow}>
-            <Text style={styles.savedText}>{justSaved.kind === 'quotation' ? t('bill.savedQuote', { no: justSaved.no }) : t('bill.savedBill', { no: justSaved.no })}</Text>
+            <Text style={styles.savedText}>
+              {justSaved.kind !== 'quotation' ? t('bill.savedBill', { no: justSaved.no })
+                : (justSaved.rev ?? 1) > 1 ? t('bill.savedQuoteEdit', { no: justSaved.no }) : t('bill.savedQuote', { no: justSaved.no })}
+            </Text>
             <Button
               label={printer.busy ? t('hist.sharing') : t('hist.share')}
               tone="plain"
@@ -1587,7 +1595,11 @@ export function BillScreen() {
           />
           <Text style={styles.switchLabel}>{'📝 ' + t('bill.quotation')}</Text>
         </View>
-        {shop.quotationMode ? <Text style={styles.payLabel}>{t('bill.quotationOn')}</Text> : null}
+        {shop.quotationMode ? (
+          <Text style={styles.payLabel}>
+            {shop.editingQuotation != null ? t('bill.editingQuote', { no: shop.editingQuotation }) : t('bill.quotationOn')}
+          </Text>
+        ) : null}
         {shop.editing ? (
           <View style={{ marginBottom: 8 }}>
             <Text style={styles.payLabel}>{t('bill.editing', { no: shop.editing.no })}</Text>

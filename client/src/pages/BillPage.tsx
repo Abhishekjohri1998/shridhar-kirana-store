@@ -93,8 +93,13 @@ export function BillPage() {
   /** The bill just saved, so a copy can go to the customer while they are still standing here. */
   const [justSaved, setJustSaved] = useState<Bill | null>(null);
   // Cleared when the shopkeeper moves to another bill: "Bill #14 saved" offering to share a
-  // different bill's slip is worse than not offering at all.
-  useEffect(() => setJustSaved(null), [shop.activeDraftId]);
+  // different bill's slip is worse than not offering at all. Not when the save itself closed the
+  // tab (build 98): saved from a second tab, the note -- Share, WhatsApp -- went before it was seen.
+  const savedAt = useRef(0);
+  useEffect(() => {
+    if (Date.now() - savedAt.current < 2000) return;
+    setJustSaved(null);
+  }, [shop.activeDraftId]);
   const [preview, setPreview] = useState<Bill | null>(null);
   /** Price text per line, so half-typed values like "12." survive keystrokes. */
   const [priceText, setPriceText] = useState<Record<string, string>>({});
@@ -540,7 +545,7 @@ export function BillPage() {
     // A quotation previews as it will print: headed QUOTATION, its own next number, nothing
     // paid, no balance.
     ...(shop.quotationMode
-      ? { kind: 'quotation' as const, no: nextQuoteNo, paid: 0, balance: 0, previousBalance: 0, showBalance: false }
+      ? { kind: 'quotation' as const, no: shop.editingQuotation ?? nextQuoteNo, paid: 0, balance: 0, previousBalance: 0, showBalance: false }
       : {}),
   });
 
@@ -605,6 +610,7 @@ export function BillPage() {
       for (const [id, text] of Object.entries(prev)) if (!gone.has(id)) left[id] = text;
       return left;
     });
+    savedAt.current = Date.now();
     setJustSaved(bill);
     return bill;
   };
@@ -786,7 +792,7 @@ export function BillPage() {
           return (
             <span key={d.id} className={'bill-tab' + (on ? ' on' : '')}>
               <button type="button" role="tab" aria-selected={on} onClick={() => shop.switchBill(d.id)}>
-                <span className="ellipsis">{(d.kind === 'quotation' ? '📝 ' : '') + label}</span>
+                <span className="ellipsis">{(d.kind === 'quotation' ? '📝 ' + (d.editsQuotation ? '#' + d.editsQuotation + ' ' : '') : '') + label}</span>
                 {total > 0 ? <span className="bill-tab-total">{money(total)}</span> : null}
               </button>
               {shop.drafts.length > 1 ? (
@@ -861,7 +867,10 @@ export function BillPage() {
             the moment they are still at the counter. */}
         {justSaved ? (
           <div className="saved-row">
-            <span className="grow">{justSaved.kind === 'quotation' ? t('bill.savedQuote', { no: justSaved.no }) : t('bill.savedBill', { no: justSaved.no })}</span>
+            <span className="grow">
+              {justSaved.kind !== 'quotation' ? t('bill.savedBill', { no: justSaved.no })
+                : (justSaved.rev ?? 1) > 1 ? t('bill.savedQuoteEdit', { no: justSaved.no }) : t('bill.savedQuote', { no: justSaved.no })}
+            </span>
             <button
               className="btn plain slim"
               disabled={printer.busy}
@@ -1316,7 +1325,11 @@ export function BillPage() {
           <span className="value" key={grandTotal}>{money(grandTotal)}</span>
         </div>
 
-        {shop.quotationMode ? <p className="notice small" style={{ margin: '10px 0 0' }}>{t('bill.quotationOn')}</p> : null}
+        {shop.quotationMode ? (
+          <p className="notice small" style={{ margin: '10px 0 0' }}>
+            {shop.editingQuotation != null ? t('bill.editingQuote', { no: shop.editingQuotation }) : t('bill.quotationOn')}
+          </p>
+        ) : null}
         {shop.editing ? (
           <div className="notice small" style={{ margin: '10px 0 0' }}>
             {t('bill.editing', { no: shop.editing.no })}

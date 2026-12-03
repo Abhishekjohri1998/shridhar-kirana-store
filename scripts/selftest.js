@@ -1501,11 +1501,39 @@ async function main() {
       eq('an empty quotation is refused', (await post('/api/quotations', { lines: [] })).status, 400);
       eq('no such quotation', (await get('/api/quotations/99')).status, 404);
 
+      // Changed in place: the customer asked for another price and one more item (build 98).
+      {
+        const put = (no, body) => call('/api/quotations/' + no, { method: 'PUT', headers: auth, body: JSON.stringify(body) });
+        const listBefore = (await get('/api/quotations')).body.length;
+        const changed = await put(1, { lines: [...lines.map((l) => (l.itemId === 'q1' ? { ...l, rate: 44 } : l)), { itemId: 'q9', nameEn: 'Rice', qty: 1, rate: 60 }], customerId: qc.id, note: 'Revised' });
+        eq('a quotation changes in place', changed.status, 200);
+        check('the same number, the new total, the new note', changed.body.no === 1 && changed.body.total === 178 && changed.body.note === 'Revised', JSON.stringify(changed.body));
+        check('counted and dated as a change', changed.body.rev === 2 && typeof changed.body.editedAt === 'string' && changed.body.at === q.body.at, JSON.stringify(changed.body));
+        eq('no second quotation was made', (await get('/api/quotations')).body.length, listBefore);
+        eq('the handwriting stays', (await get('/api/quotations/1')).body.lines[1].ink.strokes.length, 1);
+        const twice = (await put(1, { lines: [{ itemId: 'q1', nameEn: 'Sugar', qty: 2, rate: 45 }] })).body;
+        check('changed again: rev 3, and the customer taken off when none is sent', twice.rev === 3 && twice.customer === undefined && twice.total === 90, JSON.stringify(twice));
+        const qcNow = (await get('/api/customers/' + qc.id)).body.customer;
+        check('the customer\'s figures still did not move', qcNow.totalBilled === 0 && qcNow.balance === 0, JSON.stringify(qcNow));
+        eq('no such quotation to change', (await put(99, { lines })).status, 404);
+        eq('an empty change is refused', (await put(1, { lines: [] })).status, 400);
+        eq('an unknown customer is refused', (await put(1, { lines, customerId: 'nobody' })).status, 400);
+        // Back as it was, for the checks below.
+        const back = (await put(1, { lines, customerId: qc.id, note: 'Prices for this week' })).body;
+        check('and back as it was', back.total === 120 && back.customer && back.customer.id === qc.id && back.rev === 4, JSON.stringify(back));
+        const shown = require(path.join(ROOT, 'shared', 'dist', 'cjs', 'index.js')).quotationAsBill(back);
+        check('printed with the day it was changed, as a quotation', shown.kind === 'quotation' && shown.at === back.editedAt && shown.no === 1);
+      }
+
       const made = await post('/api/bills', { lines, customerId: qc.id, paid: 120, fromQuotation: 1 });
       eq('"Make bill": the bill saves', made.status, 201);
       const billed = (await get('/api/quotations/1')).body;
       check('and the quotation says it is that bill', billed.status === 'billed' && billed.billNo === made.body.no && typeof billed.billedAt === 'string', JSON.stringify(billed));
       eq('a billed quotation cannot be cancelled', (await post('/api/quotations/1/cancel', {})).status, 409);
+      {
+        const late = await call('/api/quotations/1', { method: 'PUT', headers: auth, body: JSON.stringify({ lines }) });
+        check('nor changed: it is the bill now', late.status === 409 && /already a bill/.test(late.body.error), JSON.stringify(late.body));
+      }
       eq('only the bill moved the customer\'s figures', (await get('/api/customers/' + qc.id)).body.customer.totalBilled, 120);
 
       const second = (await post('/api/quotations', { lines: [{ itemId: 'q3', qty: 1, rate: 10 }] })).body;
@@ -1513,6 +1541,7 @@ async function main() {
       eq('with nobody on it', second.customer, undefined);
       eq('cancelled', (await post('/api/quotations/2/cancel', {})).body.status, 'cancelled');
       eq('cancelling twice is the same', (await post('/api/quotations/2/cancel', {})).body.status, 'cancelled');
+      eq('a cancelled quotation is not changed', (await call('/api/quotations/2', { method: 'PUT', headers: auth, body: JSON.stringify({ lines }) })).status, 409);
       eq('deleted', (await call('/api/quotations/2', { method: 'DELETE', headers: auth })).status, 204);
       eq('and gone', (await get('/api/quotations/2')).status, 404);
       eq('its number is not given out again', (await post('/api/quotations', { lines: [{ itemId: 'q4', qty: 1, rate: 1 }] })).body.no, 3);

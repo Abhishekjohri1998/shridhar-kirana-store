@@ -238,6 +238,14 @@ type Shop = {
    */
   billFromQuotation: (q: Quotation) => Promise<boolean>;
   /**
+   * History -> Quotations -> Edit: the quotation in a tab of its own, as a quotation; Save then
+   * changes it in place, keeping its number. Its tab when it is already open. False when MAX_PARKED
+   * tabs are already full.
+   */
+  editQuotation: (q: Quotation) => Promise<boolean>;
+  /** The quotation number the open tab is changing, or null. */
+  editingQuotation: number | null;
+  /**
    * "Make bill" from a customer's profile: the open tab when it is empty, else a new tab, with
    * them attached (and what they owe dated). False when MAX_PARKED tabs are already full.
    */
@@ -359,6 +367,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const quotationMode = active.kind === 'quotation';
   const fromQuotation = active.fromQuotation ?? null;
   const editing = active.editsBill ?? null;
+  const editingQuotation = active.kind === 'quotation' ? active.editsQuotation ?? null : null;
 
   const setCart = useCallback(
     (next: BillLine[] | ((prev: BillLine[]) => BillLine[])) => {
@@ -546,13 +555,54 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     patchActive((d) => {
       if (on === (d.kind === 'quotation')) return d;
       if (!on) {
-        const { kind: _k, ...rest } = d;
-        return rest;
+        // A quotation being changed, turned into a bill: the bill made from it, as Make bill does.
+        const { kind: _k, editsQuotation, ...rest } = d;
+        return editsQuotation ? { ...rest, fromQuotation: editsQuotation } : rest;
       }
-      // Nothing is paid on a quotation and no balance prints: those belong to a sale.
-      return { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined };
+      // Nothing is paid on a quotation and no balance prints: those belong to a sale. A bill made
+      // from a quotation, turned back, changes that quotation rather than making another.
+      const back = d.editsQuotation ?? d.fromQuotation;
+      return { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
     });
   }, [patchActive]);
+
+  const editQuotation = useCallback(async (q: Quotation): Promise<boolean> => {
+    // Already open for changing: that tab.
+    const open = parked.list.find((d) => d.kind === 'quotation' && d.editsQuotation === q.no);
+    if (open) {
+      setParked((prev) => ({ ...prev, activeId: open.id }));
+      return true;
+    }
+    if (parked.list.length >= MAX_PARKED) return false;
+    let who: Customer | null = null;
+    if (q.customer?.id) {
+      try { who = (await api.getCustomer(q.customer.id)).customer; } catch { /* removed since */ }
+    }
+    // In full, as saved now: a list's copy comes without its handwriting.
+    let full = q;
+    try { full = await api.getQuotation(q.no); } catch { if (q.lines.some((l) => l.hasInk)) throw new Error('offline'); }
+    setParked((prev) => {
+      if (prev.list.length >= MAX_PARKED) return prev;
+      const fresh: Draft = {
+        ...emptyDraft(nextLineId('bill')),
+        lines: full.lines.map((l) => {
+          const { hasInk: _h, ...rest } = l;
+          // A typed line shows as typed: one saved without its mode would open as a writing pad.
+          const typed = !rest.lastMode && !(rest.ink && rest.ink.strokes.length) && (rest.nameKn.trim() || rest.nameEn.trim());
+          return { ...rest, ...(typed ? { lastMode: 'text' as const } : {}) };
+        }),
+        customer: who,
+        typed: who || !full.customer ? { name: '', nameKn: '', phone: '' }
+          : { name: full.customer.name, nameKn: full.customer.nameKn ?? '', phone: full.customer.phone },
+        note: full.note ?? '',
+        ...(full.hideNames ? { hideNames: true } : {}),
+        kind: 'quotation',
+        editsQuotation: full.no,
+      };
+      return { list: [...prev.list, fresh], activeId: fresh.id };
+    });
+    return true;
+  }, [parked.list]);
 
   const billFromQuotation = useCallback(async (q: Quotation): Promise<boolean> => {
     if (parked.list.length >= MAX_PARKED) return false;
@@ -1334,11 +1384,22 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           clientId: active.draftId,
         };
         let q: Quotation;
-        try {
-          q = await api.createQuotation(payload);
-        } catch (e) {
-          if (!(e instanceof ApiError) || e.status !== 0) throw e;
-          q = await api.createQuotation(payload);
+        if (active.editsQuotation) {
+          // Changed in place: the same number. Sending it twice only changes it twice to the same.
+          const { clientId: _id, ...changes } = payload;
+          try {
+            q = await api.updateQuotation(active.editsQuotation, changes);
+          } catch (e) {
+            if (!(e instanceof ApiError) || e.status !== 0) throw e;
+            q = await api.updateQuotation(active.editsQuotation, changes);
+          }
+        } else {
+          try {
+            q = await api.createQuotation(payload);
+          } catch (e) {
+            if (!(e instanceof ApiError) || e.status !== 0) throw e;
+            q = await api.createQuotation(payload);
+          }
         }
         setParked((prev) => {
           if (prev.list.length <= 1) {
@@ -1482,7 +1543,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
-      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, billForCustomer, editing, editBill, setEditDate,
+      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
       customerBalanceAt, setCustomer, saveCustomer, setPaidInput, setPrintBalance, setNote,
       customerDraft, setCustomerDraft,
       saveSettings, forgetEverything, dataVersion,
@@ -1496,7 +1557,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,
-      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, billForCustomer, editing, editBill, setEditDate,
+      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
       customerBalanceAt, setCustomer, saveCustomer, setPrintBalance, setNote, customerDraft, saveSettings,
       forgetEverything, dataVersion,
     ],

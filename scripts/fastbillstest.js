@@ -412,8 +412,34 @@ function steady() {
   check('and a dead stock page', /onRenderProcessGone/.test(rd('mobile/src/screens/StockScreen.tsx')));
 }
 
+/** A quotation changed in place keeps its number (build 98). */
+function quotationEdits() {
+  console.log('\nChanging a quotation in place');
+  const blank = shared.emptyDraft('t1');
+  const kept = shared.reviveDraft({ ...blank, kind: 'quotation', editsQuotation: 5 });
+  eq('a tab changing quotation 5 is still that after the app reopens', kept.editsQuotation, 5);
+  eq('a bill tab never carries it', shared.reviveDraft({ ...blank, editsQuotation: 5 }).editsQuotation, undefined);
+  eq('nor junk', shared.reviveDraft({ ...blank, kind: 'quotation', editsQuotation: 'x' }).editsQuotation, undefined);
+  const q = { no: 5, at: '2026-12-01T05:00:00.000Z', lines: [{ itemId: 'a', nameKn: '', nameEn: 'Rice', qty: 1, rate: 60 }], total: 60, status: 'open', note: '', rev: 3, editedAt: '2026-12-03T06:30:00.000Z' };
+  const b = shared.quotationAsBill(q);
+  check('printed as a quotation, dated the day it was changed', b.kind === 'quotation' && b.at === q.editedAt && b.rev === 3);
+  eq('one never changed keeps its own date', shared.quotationAsBill({ ...q, rev: undefined, editedAt: undefined }).at, q.at);
+  for (const app of ['mobile', 'client']) {
+    const shop = fs.readFileSync(path.join(ROOT, app, 'src', 'lib', 'useShop.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    check(app + ': Save on a quotation being changed updates it, never makes another',
+      /if \(active\.editsQuotation\) \{[\s\S]{0,400}api\.updateQuotation\(active\.editsQuotation, changes\)[\s\S]{0,200}\} else \{[\s\S]{0,120}api\.createQuotation\(payload\)/.test(shop));
+    check(app + ': Edit opens it as a quotation, once', /kind: 'quotation',\n\s+editsQuotation: full\.no/.test(shop) && /d\.kind === 'quotation' && d\.editsQuotation === q\.no/.test(shop));
+    check(app + ': turned into a bill, it is the bill made from it', /return editsQuotation \? \{ \.\.\.rest, fromQuotation: editsQuotation \} : rest;/.test(shop));
+    const screen = fs.readFileSync(path.join(ROOT, app, 'src', app === 'mobile' ? 'screens/BillScreen.tsx' : 'pages/BillPage.tsx'), 'utf8');
+    check(app + ': the note after a save stays when the save closed its tab', /if \(Date\.now\(\) - savedAt\.current < 2000\) return;/.test(screen) && /savedAt\.current = Date\.now\(\)/.test(screen));
+    const dialog = fs.readFileSync(path.join(ROOT, app, 'src', 'components', 'QuotationDialog.tsx'), 'utf8');
+    check(app + ': the quotation dialog offers Edit', /shop\.editQuotation\(q\)/.test(dialog) && /t\('hist\.editQuote'\)/.test(dialog));
+  }
+}
+
 async function main() {
   offlineFlag();
+  quotationEdits();
   priceTellsQty();
   steady();
   receipt();

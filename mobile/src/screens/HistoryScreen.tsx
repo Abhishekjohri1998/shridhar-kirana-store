@@ -103,6 +103,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
                   {q.lines.length === 1 ? t('hist.oneItem') : t('hist.nItems', { n: q.lines.length })}
                   {' · '}
                   {q.status === 'billed' ? t('hist.quoteBilled', { no: q.billNo ?? '?' }) : q.status === 'cancelled' ? t('hist.cancelled') : t('hist.quoteOpen')}
+                  {q.editedAt ? ' · ' + t('hist.quoteEdited', { when: stamp(q.editedAt) }) : ''}
                 </Text>
               </View>
               <Text style={styles.total}>{q.status === 'cancelled' ? '—' : money(q.total)}</Text>

@@ -39,7 +39,10 @@ stock for the admin. Scan vs typing is `shared/src/scan.ts`; the web reads it in
 `quotationNo` counter (backup v4), `/api/quotations`. Never a sale: no customer figures move,
 stock never sees them. A bill tab becomes one with `setQuotationMode`; `commitBill` then saves a
 quotation and returns `quotationAsBill` (kind 'quotation') so every printer path prints it headed
-QUOTATION. History → Quotations → Make bill opens a tab with `fromQuotation`.
+QUOTATION. History → Quotations → Make bill opens a tab with `fromQuotation`. Edit (build 98) opens it as a
+quotation tab with `Draft.editsQuotation`; Save is `PUT /api/quotations/:no` (`Repo.editQuotation`, open
+ones only): same number, `rev`/`editedAt`, printed with the day it was changed. Switching such a tab to a
+bill makes it the bill from that quotation.
 
 **Customer filters:** `shared/src/customerFilters.ts`, worked out on the device.
 

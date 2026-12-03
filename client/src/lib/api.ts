@@ -136,6 +136,9 @@ export const api = {
   listQuotations: (limit = 100, customerId?: string) =>
     request<Quotation[]>('/quotations?limit=' + limit + (customerId ? '&customerId=' + encodeURIComponent(customerId) : '')),
   getQuotation: (no: number) => request<Quotation>('/quotations/' + no),
+  /** Changes a saved quotation in place: the same number (build 98). */
+  updateQuotation: (no: number, payload: { lines: BillLine[]; customerId?: string; hideNames?: boolean; note?: string }) =>
+    request<Quotation>('/quotations/' + no, { method: 'PUT', body: JSON.stringify(payload) }, SAVE_TIMEOUT_MS),
   cancelQuotation: (no: number) => request<Quotation>('/quotations/' + no + '/cancel', { method: 'POST' }),
   deleteQuotation: (no: number) => request<void>('/quotations/' + no, { method: 'DELETE' }),
   /** Leaves the item descriptions off a saved bill's reprints and shares, or puts them back. */
