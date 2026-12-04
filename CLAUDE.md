@@ -61,6 +61,11 @@ activity restarts; `signedInSinceOpened` keeps a remade screen from asking for t
 the native `printWrite` (own thread, time limit): the library's own write blocks the thread that lays out
 every screen. Hidden tabs are frozen with `ShopGate`/`PrintGate`, and `InkPad` redraws only for its `slot`.
 
+**Build 99:** the pen wakes only the page under it (`pageAt`, `isPage` in `withStylus.js`), never one
+that already has the focus, and the 1x1 receipt renderer never takes the focus. The printer is let go
+45 s after the last slip (`releasePrinterLater` in `bluetooth.ts`) so other apps can print; a held
+connection another app took over is replaced before the first band, never half way.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

@@ -37,6 +37,36 @@ const WRITE_TIMEOUT_MS = 12000;
 const CONNECT_TIMEOUT_MS = 30000;
 
 /**
+ * Build 99: the printer is let go this long after the last slip, so another app on the tablet (or
+ * a phone) can print on it. These printers take one connection at a time: held all day, the other
+ * app could not print, and when it took the printer over, the next slip here failed until the chip
+ * was tapped. Within this time the next bill prints at once on the same connection.
+ */
+let releaseAfterMs = 45000;
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Tests shorten the wait. */
+export function setPrinterReleaseForTests(ms: number): void {
+  releaseAfterMs = ms;
+}
+
+/** Let the printer go a while after the last use, unless something prints meanwhile. */
+export function releasePrinterLater(address: string): void {
+  if (releaseTimer) clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    void disconnectPrinter(address);
+  }, releaseAfterMs);
+}
+
+function holdPrinter(): void {
+  if (releaseTimer) clearTimeout(releaseTimer);
+  releaseTimer = null;
+}
+
+const IN_USE = 'The printer did not answer. If another app or phone is printing on it, wait a moment or close that app, then try again.';
+
+/**
  * One band to the printer, off the thread the screens are drawn on (printWrite, build 97): with the
  * library's own write, a printer out of range or out of paper froze the whole app. An older build,
  * or a library that cannot be reached, writes the old way.
@@ -57,8 +87,8 @@ async function writeBand(bt: any, address: string, bytes: Uint8Array): Promise<b
   return (await bt.writeToDevice(address, data, 'base64')) !== false;
 }
 
-/** Connects, but never waits for ever: a printer that does not answer is said so. */
-async function connect(bt: any, address: string): Promise<void> {
+/** One try at connecting, never waiting for ever. */
+async function connectOnce(bt: any, address: string): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new PrinterError('The printer did not answer. Check it is on and in range.')), CONNECT_TIMEOUT_MS);
@@ -68,6 +98,31 @@ async function connect(bt: any, address: string): Promise<void> {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * Connects, trying a second time a moment later: another app that has just printed may still be
+ * letting the printer go (build 99). A printer that still does not answer is said so.
+ */
+async function connect(bt: any, address: string): Promise<void> {
+  // What Android said is kept on the end: "not paired" and "busy" need different fixes.
+  const said = (e: unknown) => IN_USE + ' (' + (e instanceof Error ? e.message : String(e)) + ')';
+  try {
+    await connectOnce(bt, address);
+  } catch (first) {
+    if (first instanceof PrinterError && /did not answer/.test(first.message)) throw new PrinterError(IN_USE);
+    await sleep(1500);
+    try {
+      await connectOnce(bt, address);
+    } catch (again) {
+      throw new PrinterError(said(again));
+    }
+  }
+}
+
+/** Drops the library's idea of a connection the printer has already let go of. */
+async function forget(bt: any, address: string): Promise<void> {
+  try { await bt.disconnectFromDevice(address); } catch { /* already gone */ }
 }
 
 /** Android 12 split Bluetooth out of location into its own runtime permissions. */
@@ -159,14 +214,35 @@ export async function printBytes(address: string, bytes: Uint8Array, speed: Prin
     throw new PrinterError('Bluetooth is off. Turn it on and try again.');
   }
 
-  if (!(await connected(bt, address))) await connect(bt, address);
-
-  for (const step of planPrintWrites(bytes, speed)) {
-    const ok = await writeBand(bt, address, step.bytes);
-    if (!ok) {
-      throw new PrinterError('The printer stopped accepting data. Check it is on and in range.');
+  holdPrinter();
+  try {
+    const held = await connected(bt, address);
+    if (!held) await connect(bt, address);
+    let first = true;
+    for (const step of planPrintWrites(bytes, speed)) {
+      let ok: boolean;
+      try {
+        ok = await writeBand(bt, address, step.bytes);
+      } catch (e) {
+        ok = false;
+        if (!(first && held)) throw e;
+      }
+      if (!ok && first && held) {
+        // The connection we held was taken over by another app since the last slip, and nothing of
+        // this one has printed yet: connect afresh and send it again from the start.
+        await forget(bt, address);
+        await connect(bt, address);
+        ok = await writeBand(bt, address, step.bytes);
+      }
+      if (!ok) {
+        throw new PrinterError('The printer stopped accepting data. Check it is on and in range.');
+      }
+      first = false;
+      if (step.waitAfterMs > 0) await sleep(step.waitAfterMs);
     }
-    if (step.waitAfterMs > 0) await sleep(step.waitAfterMs);
+  } finally {
+    // Printed or not, the printer is let go in a while, for whichever app needs it next.
+    releasePrinterLater(address);
   }
 }
 
@@ -190,7 +266,12 @@ export async function connectPrinter(address: string): Promise<void> {
   const bt = requireModule();
   await ensurePermissions();
   if ((await bt.isBluetoothEnabled()) === false) throw new PrinterError('Bluetooth is off. Turn it on and try again.');
-  if (!(await connected(bt, address))) await connect(bt, address);
+  holdPrinter();
+  try {
+    if (!(await connected(bt, address))) await connect(bt, address);
+  } finally {
+    releasePrinterLater(address);
+  }
 }
 
 export async function disconnectPrinter(address: string): Promise<void> {

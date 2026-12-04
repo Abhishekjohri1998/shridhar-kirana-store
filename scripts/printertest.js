@@ -1102,8 +1102,77 @@ async function ownThreadChecks() {
   }
 }
 
+/* ------------------------------------------------------------------
+ * Build 99: the printer shared with other apps.
+ * ------------------------------------------------------------------ */
+async function sharingChecks() {
+  console.log('\nSharing the printer with other apps (build 99)');
+  const slip = Uint8Array.from({ length: 900 }, (_, i) => (i * 11) & 0xff);
+  const ADDR = '66:22:CC:11:AA:03';
+  rnState.native = null;
+  bt.setPrintSleepForTests(async () => {});
+  bt.setPrinterReleaseForTests(30);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  {
+    const p = fakePrinter();
+    nativeState.module = p.api;
+    await bt.printBytes(ADDR, slip);
+    check('connected for the slip', p.connected);
+    await wait(80);
+    check('and let go a while after, for other apps', !p.connected && p.log.some((l) => l === 'disconnect:' + ADDR));
+  }
+  {
+    const p = fakePrinter();
+    nativeState.module = p.api;
+    await bt.printBytes(ADDR, slip);
+    await wait(10);
+    await bt.printBytes(ADDR, slip);
+    check('two bills close together use one connection', p.log.filter((l) => l.startsWith('connectToDevice')).length === 1);
+    await wait(80);
+    check('and it is let go after the last', !p.connected);
+  }
+  {
+    // Another app took the printer over: the connection the library still lists is dead.
+    const p = fakePrinter({ startConnected: true });
+    let dead = true;
+    const write = p.api.writeToDevice;
+    p.api.writeToDevice = async (...a) => { if (dead) throw new Error('Broken pipe'); return write(...a); };
+    const connect = p.api.connectToDevice;
+    p.api.connectToDevice = async (...a) => { dead = false; return connect(...a); };
+    nativeState.module = p.api;
+    await bt.printBytes(ADDR, slip);
+    check('taken over by another app: it connects afresh and prints', Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0);
+    check('without anyone tapping the chip', p.log.includes('disconnect:' + ADDR) && p.log.filter((l) => l.startsWith('connectToDevice')).length === 1);
+  }
+  {
+    // Still busy with the other app for a moment: the second try gets it.
+    const p = fakePrinter();
+    let tries = 0;
+    const connect = p.api.connectToDevice;
+    p.api.connectToDevice = async (...a) => { tries++; if (tries === 1) throw new Error('read failed, socket might closed'); return connect(...a); };
+    nativeState.module = p.api;
+    await bt.printBytes(ADDR, slip);
+    check('a printer still busy a moment is tried again', tries === 2 && Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0);
+  }
+  {
+    const p = fakePrinter({ connectFails: true });
+    nativeState.module = p.api;
+    await throws('busy for good: it says another app may be using it', () => bt.printBytes(ADDR, slip), 'another app');
+  }
+  {
+    // Half a slip printed, then lost: never sent again from the start (that would print it twice).
+    const p = fakePrinter({ startConnected: true, throwWriteAt: 3 });
+    nativeState.module = p.api;
+    await throws('lost half way: said, not printed twice', () => bt.printBytes(ADDR, slip), 'Broken pipe');
+    check('only the first part went', p.log.filter((l) => l.startsWith('connectToDevice')).length === 0);
+  }
+  await wait(80);
+  bt.setPrinterReleaseForTests(45000);
+}
+
 transportChecks()
   .then(() => ownThreadChecks())
+  .then(() => sharingChecks())
   .then(() => labelChecks())
   .then(() => {
     Module._load = realLoad;

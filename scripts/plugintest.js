@@ -122,6 +122,10 @@ check('JS can say the list is open', mod.includes('@ReactMethod fun setSuggestOp
 check('refreshHandwriting is a ReactMethod (build 79)', mod.includes('@ReactMethod fun refreshHandwriting()'));
 check('refresh restarts the IME (build 81)', mod.includes('imm?.restartInput(web)') && mod.includes('web.clearFocus()') && mod.includes('web.postOnAnimation {'));
 check('stylus hover-enter or down over a WebView kicks it', mod.includes('act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN') && mod.includes('instance?.penOverWeb(ev.rawX, ev.rawY)'));
+check('build 99: only the page under the pen, and only when it lacks the focus', mod.includes('val web = pageAt(root, x, y) ?: return') && mod.includes('if (web.hasFocus()) return'));
+check('build 99: the 1x1 receipt renderer is never a page, nor takes the focus', mod.includes('if (!v.isShown || v.width < MIN_PAGE_PX || v.height < MIN_PAGE_PX) return false')
+  && plugin.packageSource(PKG).includes('if (v is WebView && v.width in 1..8 && v.height in 1..8 && v.isFocusable) {'));
+check('build 99: the pen no longer takes the focus off the page it writes in', !/penOverWeb[\s\S]{0,900}clearFocus/.test(mod.slice(mod.indexOf('internal fun penOverWeb'))));
 check('the kick is throttled to 2 s', mod.includes('const val KICK_GAP_MS = 2000L') && mod.includes('if (now - lastKick < KICK_GAP_MS) return'));
 check('onMotion never consumes the event', /fun onMotion\(ev: MotionEvent\) \{[\s\S]*?\n    \}/.exec(mod)[0].indexOf('return true') < 0 && !/fun onMotion\(ev: MotionEvent\): Boolean/.test(mod));
 check('it walks the root for WebViews', mod.includes('activity.window?.decorView') && mod.includes('if (v is WebView) {'));

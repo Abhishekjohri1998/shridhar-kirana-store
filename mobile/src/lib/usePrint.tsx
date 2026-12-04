@@ -16,8 +16,11 @@ import {
   saveSelectedPrinter, type PairedPrinter,
 } from '../print/bluetooth';
 
-/** What the Bill screen's printer chip says. */
-export type PrinterState = 'none' | 'checking' | 'connected' | 'disconnected' | 'off';
+/**
+ * What the Bill screen's printer chip says. 'ready' (build 99): it printed (or connected) here
+ * since the app opened, and is let go between bills so other apps can print on it too.
+ */
+export type PrinterState = 'none' | 'checking' | 'connected' | 'ready' | 'disconnected' | 'off';
 import { useShop } from './useShop';
 
 type PrintApi = {
@@ -50,7 +53,13 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   const raster = useRef<RasterHandle | null>(null);
   const [busy, setBusy] = useState(false);
   const [printer, setPrinter] = useState<PairedPrinter | null>(null);
-  const [printerState, setPrinterState] = useState<PrinterState>('none');
+  const [printerState, setPrinterStateRaw] = useState<PrinterState>('none');
+  /** It printed or connected here since the app opened, and has not failed since. */
+  const reachable = useRef(false);
+  // Let go between bills (releasePrinterLater), a printer that worked reads as ready, not lost.
+  const setPrinterState = useCallback((s: PrinterState) => {
+    setPrinterStateRaw(s === 'disconnected' && reachable.current ? 'ready' : s);
+  }, []);
 
   // Checked now and every 20 seconds: a printer switched off or out of range shows at once.
   useEffect(() => {
@@ -61,16 +70,32 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     check();
     const timer = setInterval(check, 20000);
     return () => { alive = false; clearInterval(timer); };
-  }, [printer]);
+  }, [printer, setPrinterState]);
 
   const connectNow = useCallback(async () => {
     if (!printer) return;
     setPrinterState('checking');
     try {
       await connectPrinter(printer.address);
-    } catch { /* the state below says how it went */ }
+      reachable.current = true;
+    } catch {
+      reachable.current = false;
+    }
     setPrinterState(await printerStatus(printer.address));
-  }, [printer]);
+  }, [printer, setPrinterState]);
+
+  /** A slip sent: the chip says how it went, and whether the printer counts as reachable. */
+  const sent = useCallback(async (job: () => Promise<void>) => {
+    try {
+      await job();
+      reachable.current = true;
+      setPrinterStateRaw('connected');
+    } catch (e) {
+      reachable.current = false;
+      setPrinterStateRaw('disconnected');
+      throw e;
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -103,8 +128,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
           if (!dots) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
           bytes = rasterToEscPos(dots, speed);
         }
-        await printBytes(printer.address, bytes, speed);
-        setPrinterState('connected');
+        await sent(() => printBytes(printer.address, bytes, speed));
       } finally {
         setBusy(false);
       }
@@ -123,8 +147,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     try {
       const speed = printSpeedOf(shop.settings);
-      await printBytes(printer.address, labelBytes(labels, copies, speed), speed);
-      setPrinterState('connected');
+      await sent(() => printBytes(printer.address, labelBytes(labels, copies, speed), speed));
     } finally {
       setBusy(false);
     }

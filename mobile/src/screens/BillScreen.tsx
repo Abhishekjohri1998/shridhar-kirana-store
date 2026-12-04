@@ -40,6 +40,7 @@ export function BillScreen() {
   const t = shop.t;
   /** The printer chip's words: connected, checking, Bluetooth off, none chosen, or not connected. */
   const printerWords = printer.printerState === 'connected' ? t('prn.connected')
+    : printer.printerState === 'ready' ? t('prn.ready')
     : printer.printerState === 'checking' ? t('prn.checking')
     : printer.printerState === 'off' ? t('prn.btOff')
     : printer.printerState === 'none' ? t('prn.none')
@@ -1018,7 +1019,7 @@ export function BillScreen() {
             accessibilityRole="button"
             accessibilityLabel={printerWords}
           >
-            <View style={[styles.printerDot, { backgroundColor: printer.printerState === 'connected' ? '#2e7d32' : printer.printerState === 'checking' ? '#b8860b' : '#c62828' }]} />
+            <View style={[styles.printerDot, { backgroundColor: printer.printerState === 'connected' || printer.printerState === 'ready' ? '#2e7d32' : printer.printerState === 'checking' ? '#b8860b' : '#c62828' }]} />
             <Text style={styles.tabNewText} numberOfLines={1}>{'🖨 ' + printerWords}</Text>
           </Pressable>
         ) : null}

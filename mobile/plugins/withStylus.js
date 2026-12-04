@@ -75,6 +75,11 @@
  *     lays out every screen, so a printer out of range, out of paper or with its lid open froze
  *     the whole app until it took the bytes. Written on a thread of its own now, and given up on
  *     (the connection dropped) after a time limit.
+ * 15. Build 99: the pen near the stock page wakes only that page, and only when it does not
+ *     have the focus already. Build 81 woke every WebView on every pen-down -- the hidden 1x1 one
+ *     that draws receipts too, which could end up with the focus and the pen's writing -- and
+ *     took the focus off the page first, so the box being written in lost it mid-word (and quick
+ *     edit saved a half-written price on that blur). Tiny WebViews never take the focus at all.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -408,11 +413,34 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     if (v is WebView) {
       try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) v.setAutoHandwritingEnabled(true)
-        if (v.isShown) kick(v)
+        if (isPage(v)) kick(v)
       } catch (e: Throwable) { }
       return
     }
     if (v is ViewGroup) for (i in 0 until v.childCount) refreshWebViews(v.getChildAt(i))
+  }
+
+  /**
+   * Build 99: a WebView a person can see and write in -- shown, on screen and of a real size. The
+   * receipt renderer (1x1, see of RasterBridge) and a page hidden behind billing never are.
+   */
+  private fun isPage(v: WebView): Boolean {
+    if (!v.isShown || v.width < MIN_PAGE_PX || v.height < MIN_PAGE_PX) return false
+    val r = android.graphics.Rect()
+    return v.getGlobalVisibleRect(r) && r.width() >= MIN_PAGE_PX && r.height() >= MIN_PAGE_PX
+  }
+
+  /** Build 99: the page under (x, y) in window coordinates, or null. */
+  private fun pageAt(v: View, x: Float, y: Float): WebView? {
+    if (!v.isShown) return null
+    if (v is WebView) {
+      if (!isPage(v)) return null
+      val loc = IntArray(2)
+      v.getLocationInWindow(loc)
+      return if (x >= loc[0] && x < loc[0] + v.width && y >= loc[1] && y < loc[1] + v.height) v else null
+    }
+    if (v is ViewGroup) for (i in v.childCount - 1 downTo 0) pageAt(v.getChildAt(i), x, y)?.let { return it }
+    return null
   }
 
   private fun kick(web: WebView) {
@@ -427,27 +455,24 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     }
   }
 
-  /** Is (x, y) in window coordinates over a shown WebView? */
-  private fun webViewAt(v: View, x: Float, y: Float): Boolean {
-    if (!v.isShown) return false
-    if (v is WebView) {
-      val loc = IntArray(2)
-      v.getLocationInWindow(loc)
-      return x >= loc[0] && x < loc[0] + v.width && y >= loc[1] && y < loc[1] + v.height
-    }
-    if (v is ViewGroup) for (i in 0 until v.childCount) if (webViewAt(v.getChildAt(i), x, y)) return true
-    return false
-  }
-
-  /** Build 81: the pen came near or down over a WebView -- kick it, at most once every 2 s. */
+  /**
+   * The pen came near or down over the stock page (build 81), at most once every 2 s. Build 99:
+   * that page alone, and only when it does not have the focus: then it takes it and its keyboard
+   * connection starts afresh. A page that has the focus is left alone -- taking it away to give
+   * it back is what broke the word being written.
+   */
   internal fun penOverWeb(x: Float, y: Float) {
     val activity = currentActivity ?: return
     val root = activity.window?.decorView ?: return
     val now = android.os.SystemClock.uptimeMillis()
     if (now - lastKick < KICK_GAP_MS) return
-    if (!webViewAt(root, x, y)) return
+    val web = pageAt(root, x, y) ?: return
     lastKick = now
-    refreshWebViews(root)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !web.isAutoHandwritingEnabled) web.setAutoHandwritingEnabled(true)
+    if (web.hasFocus()) return
+    web.requestFocus()
+    val imm = web.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.restartInput(web)
   }
 
   @ReactMethod
@@ -541,6 +566,8 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     @Volatile private var instance: ShridharNativeModule? = null
     /** Build 81: the stylus WebView kick runs at most once in this many ms. */
     const val KICK_GAP_MS = 2000L
+    /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
+    const val MIN_PAGE_PX = 48
     private var lastKick = 0L
     @Volatile private var held = false
     @Volatile private var suggestOpen = false
@@ -862,6 +889,12 @@ class ShridharKeyCatcher(context: Context) : FrameLayout(context) {
   }
 
   private fun enableHandwriting(v: View) {
+    // Build 99: a WebView a few pixels across (the receipt renderer) never takes the focus, so the
+    // keyboard and the pen always go to the page on screen.
+    if (v is WebView && v.width in 1..8 && v.height in 1..8 && v.isFocusable) {
+      v.isFocusable = false
+      v.isFocusableInTouchMode = false
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     if (v is WebView || v is EditText) {
       if (!v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)
