@@ -66,6 +66,12 @@ that already has the focus, and the 1x1 receipt renderer never takes the focus. 
 45 s after the last slip (`releasePrinterLater` in `bluetooth.ts`) so other apps can print; a held
 connection another app took over is replaced before the first band, never half way.
 
+**Build 100:** WebViews are left with the handwriting setting their page gives them (Chrome starts
+handwriting itself, over text boxes only); forcing Android's on (builds 69-99) made a pen stroke anywhere
+in the stock page count as handwriting. The old way is a switch, Settings -> This device (`webPen.ts`,
+`setWebHandwriting`, `webPen` in `withStylus.js`). Billing's item suggestions and unit chips come from
+stock already ordered by sales.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

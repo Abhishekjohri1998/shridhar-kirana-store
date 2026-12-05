@@ -121,7 +121,8 @@ check('JS can say the list is open', mod.includes('@ReactMethod fun setSuggestOp
 
 check('refreshHandwriting is a ReactMethod (build 79)', mod.includes('@ReactMethod fun refreshHandwriting()'));
 check('refresh restarts the IME (build 81)', mod.includes('imm?.restartInput(web)') && mod.includes('web.clearFocus()') && mod.includes('web.postOnAnimation {'));
-check('stylus hover-enter or down over a WebView kicks it', mod.includes('act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN') && mod.includes('instance?.penOverWeb(ev.rawX, ev.rawY)'));
+check('stylus hover-enter or down over a WebView kicks it, only the old way (build 100)', mod.includes('if (webPen && tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN))') && mod.includes('instance?.penOverWeb(ev.rawX, ev.rawY)'));
+check('build 100: the shop can switch the old way on', mod.includes('@ReactMethod fun setWebHandwriting(on: Boolean) { webPen = on }') && mod.includes('@Volatile @JvmStatic var webPen = false'));
 check('build 99: only the page under the pen, and only when it lacks the focus', mod.includes('val web = pageAt(root, x, y) ?: return') && mod.includes('if (web.hasFocus()) return'));
 check('build 99: the 1x1 receipt renderer is never a page, nor takes the focus', mod.includes('if (!v.isShown || v.width < MIN_PAGE_PX || v.height < MIN_PAGE_PX) return false')
   && plugin.packageSource(PKG).includes('if (v is WebView && v.width in 1..8 && v.height in 1..8 && v.isFocusable) {'));
@@ -207,12 +208,13 @@ check('and ahead of the keyboard app', pkg.includes('if (ShridharNativeModule.on
 }
 
 console.log('\nStylus writing in the stock WebView (build 69)');
-check('handwriting kept on for every WebView, Android 13+ only',
+check('build 100: a WebView is left as its page sets it unless the old way is on, Android 13+ only',
   pkg.includes('if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return')
-  && pkg.includes('if (!v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)'));
+  && pkg.includes('if (ShridharNativeModule.webPen && !v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)')
+  && !/if \(v is WebView \|\| v is EditText\)/.test(pkg));
 
 console.log('\nStylus writing in the app\'s own text boxes (build 76)');
-check('every EditText gets setAutoHandwritingEnabled(true) too', pkg.includes('if (v is WebView || v is EditText) {')
+check('every EditText still gets setAutoHandwritingEnabled(true)', pkg.includes('if (v is EditText) {\n      if (!v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)')
   && pkg.includes('import android.widget.EditText'));
 check('checked at every layout', pkg.includes('viewTreeObserver.addOnGlobalLayoutListener { enableHandwriting(this) }'));
 check('the catcher never takes focus', pkg.includes('isFocusable = false') && pkg.includes('isFocusableInTouchMode = false')

@@ -26,6 +26,7 @@ import { useHeldInsets } from '../lib/screenEdges';
 import { ApiError, api, type StockEraseMode } from '../lib/api';
 import { STOCK_SETTINGS_PAGES, openStockAt } from '../lib/stockNav';
 import { useShop } from '../lib/useShop';
+import { hasWebPenSwitch, readWebPen, setWebPen } from '../lib/webPen';
 import type { PairedPrinter } from '../print/bluetooth';
 import { C } from '../theme';
 
@@ -655,6 +656,8 @@ export function SettingsScreen() {
           held top {edges.top} · bottom {edges.bottom}
         </Text>
 
+        {hasWebPenSwitch() ? <WebPenSwitch /> : null}
+
         <View style={{ height: 10 }} />
         {shop.person ? (
           <Text style={styles.hint}>{t('login.signedInAs', { name: shop.person.name })}</Text>
@@ -861,6 +864,29 @@ export function SettingsScreen() {
         ))}
       </Dialog>
     </ScrollView>
+  );
+}
+
+/**
+ * The pen in the Stock tab (build 100): left to the stock page (off, the default) or Android's own
+ * handwriting forced over it, as builds 69-99 did. For a tablet where one of the two writes better.
+ */
+function WebPenSwitch() {
+  const t = useShop().t;
+  const [on, setOn] = useState(false);
+  useEffect(() => { void readWebPen().then(setOn); }, []);
+  return (
+    <View style={styles.switchRow}>
+      <Switch
+        value={on}
+        onValueChange={(v) => { setOn(v); void setWebPen(v); }}
+        trackColor={{ true: C.accent, false: C.line }}
+      />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.switchLabel}>{t('set.webPen')}</Text>
+        <Text style={styles.hint}>{t('set.webPenHint')}</Text>
+      </View>
+    </View>
   );
 }
 

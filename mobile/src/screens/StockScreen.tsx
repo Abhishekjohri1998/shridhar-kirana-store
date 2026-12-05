@@ -9,6 +9,7 @@ import * as Sharing from 'expo-sharing';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { markStockSignOut, stockSignOutPending } from '../lib/api';
 import { refreshHandwriting } from '../lib/native';
+import { onWebPenChange } from '../lib/webPen';
 import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
 import { checkLabel, type BarcodeLabel } from '../print/labels';
@@ -249,6 +250,8 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   const firstDone = useRef(false);
   /** Bumped when Android kills the page to save memory: a fresh one opens in its place (build 97). */
   const [page, setPage] = useState(0);
+  // The pen switch in Settings (build 100) takes effect on a fresh page.
+  useEffect(() => onWebPenChange(() => setPage((n) => n + 1)), []);
   /** The session the window itself reported, so adopting it does not reload the window. */
   const fromWindow = useRef<string | null>(null);
   const activeRef = useRef(active);

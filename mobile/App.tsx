@@ -25,6 +25,7 @@ import { ServerScreen } from './src/screens/ServerScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { StockScreen } from './src/screens/StockScreen';
 import { onOpenStock } from './src/lib/stockNav';
+import { applySavedWebPen } from './src/lib/webPen';
 import { C, R, T, TYPE, handFont, shadow } from './src/theme';
 
 const TABS = [
@@ -171,6 +172,8 @@ function Shell() {
    * from every screen. Alt+H, Alt+B, Alt+S, F9 and Alt+C are handled here, where the tabs are; the bill screen
    * handles everything else.
    */
+  // The pen in the Stock tab: this device's choice, before the stock page is laid out (build 100).
+  useEffect(() => { void applySavedWebPen(); }, []);
   const goRef = useRef<(next: TabKey) => void>(() => undefined);
   const openBill = useCallback(() => goRef.current('bill'), []);
   const working = shop.ready && !!shop.serverUrl && shop.signedIn && !shop.locked && !shop.stockOnly;

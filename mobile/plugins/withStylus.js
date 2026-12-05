@@ -80,6 +80,13 @@
  *     that draws receipts too, which could end up with the focus and the pen's writing -- and
  *     took the focus off the page first, so the box being written in lost it mid-word (and quick
  *     edit saved a half-written price on that blur). Tiny WebViews never take the focus at all.
+ * 16. Build 100: the stock page decides about the pen itself. From build 69 the catcher switched
+ *     Android's own handwriting on for every WebView at every layout, over the page's own choice:
+ *     Chrome turns it off on its view and starts handwriting itself, only over a text box, because
+ *     Android's would treat the whole page as one text box -- a stroke anywhere (a scroll, a tap on
+ *     a button, writing next to a box) was taken as handwriting and lost. Now WebViews are left as
+ *     the page sets them, unless the shop switches the old way back on (Settings -> This device ->
+ *     setWebHandwriting); only then do the pen-over-page kick and the forcing run.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -306,6 +313,12 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
   /** JavaScript says a line's unit list is open, so Left, Right, Enter and Escape are its (build 67). */
   @ReactMethod fun setUnitMenuOpen(open: Boolean) { unitMenuOpen = open }
 
+  /**
+   * Build 100: Android's own handwriting forced on for the stock page (true), or left to the page
+   * (false, the default). See the plugin's header, item 16.
+   */
+  @ReactMethod fun setWebHandwriting(on: Boolean) { webPen = on }
+
   /** JavaScript says the bill screen is showing, so a scanner's burst is read as a scan (build 87). */
   @ReactMethod fun setScanCatch(on: Boolean) {
     scanCatch = on
@@ -412,7 +425,7 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
   private fun refreshWebViews(v: View) {
     if (v is WebView) {
       try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) v.setAutoHandwritingEnabled(true)
+        if (webPen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) v.setAutoHandwritingEnabled(true)
         if (isPage(v)) kick(v)
       } catch (e: Throwable) { }
       return
@@ -450,7 +463,7 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
         web.requestFocus()
         val imm = web.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.restartInput(web)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) web.setAutoHandwritingEnabled(true)
+        if (webPen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) web.setAutoHandwritingEnabled(true)
       } catch (e: Throwable) { }
     }
   }
@@ -566,6 +579,8 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     @Volatile private var instance: ShridharNativeModule? = null
     /** Build 81: the stylus WebView kick runs at most once in this many ms. */
     const val KICK_GAP_MS = 2000L
+    /** Build 100: force Android's handwriting on WebViews (the old way), only when the shop asks. */
+    @Volatile @JvmStatic var webPen = false
     /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
     const val MIN_PAGE_PX = 48
     private var lastKick = 0L
@@ -809,7 +824,7 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
       if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) return
       // Build 81: pen hover-enter or pen down over a WebView restarts its IME (throttled).
       val act = ev.actionMasked
-      if (tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN)) {
+      if (webPen && tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN)) {
         try { instance?.penOverWeb(ev.rawX, ev.rawY) } catch (e: Throwable) { }
       }
       val buttons = MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY
@@ -896,7 +911,12 @@ class ShridharKeyCatcher(context: Context) : FrameLayout(context) {
       v.isFocusableInTouchMode = false
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    if (v is WebView || v is EditText) {
+    // Build 100: a WebView is left as its page sets it (item 16), unless the shop asked for the old way.
+    if (v is WebView) {
+      if (ShridharNativeModule.webPen && !v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)
+      return
+    }
+    if (v is EditText) {
       if (!v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)
       return
     }
