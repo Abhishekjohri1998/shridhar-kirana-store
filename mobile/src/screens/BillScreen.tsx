@@ -9,7 +9,7 @@ import {
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
-  rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus,
+  rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus, scanInBox,
 } from '@shridhar/shared';
 import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
 import { Dialog } from '../components/Dialog';
@@ -507,15 +507,36 @@ export function BillScreen() {
     void stock.pickBest(index, line, typed).then(() => goToNextName(index));
   };
 
+  /** Each number box's line as it was when the box got the cursor, for undoing a scan typed into it. */
+  const atFocus = useRef<Record<string, { qty: number; rate: number }>>({});
+  const snapLine = (line: BillLine) => { atFocus.current[line.itemId] = { qty: line.qty, rate: line.rate }; };
+  /**
+   * Build 101: a barcode the scanner typed into a quantity, rate or price box (a scanner too slow to
+   * be caught natively, or an older build). Enter ends it: the line goes back to how it was when the
+   * box got the cursor, and the code is scanned as it should have been. A price is never 8 digits.
+   */
+  const scanFromBox = (id: string, text: string | undefined): boolean => {
+    const hit = text ? scanInBox(text) : null;
+    if (!hit) return false;
+    const index = shop.cart.findIndex((l) => l.itemId === id);
+    const was = atFocus.current[id];
+    if (index >= 0 && was) shop.setLineSale(index, was.qty > 0 ? was.qty : 1, was.rate);
+    clearTyped(id);
+    onScan.current(hit.code);
+    return true;
+  };
+
   /** Enter in a quantity box: across to that line's price. */
   const submitQty = (id: string) => {
     if (!firstSubmit('qty:' + id)) return;
+    if (scanFromBox(id, qtyText[id])) return;
     focusRow(id);
     (rates.current[id] ?? prices.current[id])?.focus();
   };
   /** Enter in a rate box: the price is qty x rate already, so on to the next line, typing. */
   const submitRate = (id: string) => {
     if (!firstSubmit('rate:' + id)) return;
+    if (scanFromBox(id, rateBox[id])) return;
     const index = shop.cart.findIndex((l) => l.itemId === id);
     if (index >= 0) goToNextName(index);
   };
@@ -546,6 +567,7 @@ export function BillScreen() {
   const submitPrice = (index: number) => {
     const line = shop.cart[index];
     if (line && !firstSubmit('price:' + line.itemId)) return;
+    if (line && scanFromBox(line.itemId, priceText[line.itemId])) return;
     goToNextPrice(index);
   };
 
@@ -1304,6 +1326,7 @@ export function BillScreen() {
                           onSubmitEditing={() => submitQty(line.itemId)}
                           onFocus={() => {
                             setTakeEnter(true);
+                            snapLine(line);
                             focusRow(line.itemId);
                             setView('items');
                             setQtyText((prev) => ({ ...prev, [line.itemId]: '' }));
@@ -1347,6 +1370,7 @@ export function BillScreen() {
                           onSubmitEditing={() => submitRate(line.itemId)}
                           onFocus={() => {
                             setTakeEnter(true);
+                            snapLine(line);
                             focusRow(line.itemId);
                             setView('items');
                             calcBus.setTarget((text) => onRate(index, line.itemId, text));
@@ -1416,7 +1440,7 @@ export function BillScreen() {
                                 stock.pickItem(index, line, item);
                               }}
                             >
-                              <Text style={styles.stockName} numberOfLines={1}>
+                              <Text style={styles.stockName} numberOfLines={3}>
                                 {item.nameKn && item.nameEn && item.nameKn !== item.nameEn
                                   ? lineName(item, shop.lang) + ' · ' + lineName(item, shop.lang === 'kn' ? 'en' : 'kn')
                                   : item.nameKn || item.nameEn}
@@ -1443,12 +1467,20 @@ export function BillScreen() {
                                 );
                               })}
                             </View>
+                            {item.units.some((u) => typeof u.cost === 'number' && u.cost > 0) ? (
+                              <Text style={styles.costNote}>
+                                {t('bill.costs') + ': ' + item.units.filter((u) => typeof u.cost === 'number' && u.cost > 0).map((u) => ((shop.lang === 'kn' && u.labelKn) || u.label || u.code) + ' ₹' + money(u.cost!)).join(' · ')}
+                              </Text>
+                            ) : null}
                           </View>
                         ))}
                       </ScrollView>
                     ) : null}
                     {stock.noteFor(line) ? (
                       <Text style={styles.priceNote}>{priceNote(line)}</Text>
+                    ) : null}
+                    {stock.costFor(line) != null ? (
+                      <Text style={styles.costNote}>{t('bill.cost', { cost: money(stock.costFor(line)!), unit: line.unit || FALLBACK_UNIT })}</Text>
                     ) : null}
                     {stock.warnFor(line) ? (
                       <Text style={styles.stockWarn}>
@@ -1494,7 +1526,8 @@ export function BillScreen() {
                 <View style={styles.colPrice}>
                 <TextInput
                   ref={(el) => { prices.current[line.itemId] = el; }}
-                  style={styles.slipPrice}
+                  // Light red while the line has something on it but no price yet (build 101).
+                  style={[styles.slipPrice, !blank && !(line.rate > 0) && !(priceText[line.itemId] ?? '').trim() && styles.priceMissing]}
                   keyboardType="decimal-pad"
                   placeholder="—"
                   placeholderTextColor={C.faint}
@@ -1507,7 +1540,7 @@ export function BillScreen() {
                   blurOnSubmit={false}
                   onSubmitEditing={() => submitPrice(index)}
                   onFocus={() => {
-                    focusRow(line.itemId); setView('items'); setTakeEnter(true);
+                    focusRow(line.itemId); setView('items'); setTakeEnter(true); snapLine(line);
                     calcBus.setTarget((text) => onPrice(index, line.itemId, text));
                   }}
                   // The line is done; bring the fresh blank one into view.
@@ -1987,6 +2020,8 @@ const styles = StyleSheet.create({
   stockChipTextOn: { color: C.accentInk },
   stockUnitMenu: { padding: 8 },
   stockWarn: { ...TYPE.hint, color: C.gold, marginTop: 2 },
+  costNote: { ...TYPE.hint, color: C.soft, marginTop: 2 },
+  priceMissing: { backgroundColor: '#fdeceb', borderColor: '#e9a8a0' },
   priceNote: { ...TYPE.hint, color: C.accentDeep, fontWeight: '700', marginTop: 2 },
 
   foot: {

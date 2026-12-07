@@ -1185,6 +1185,7 @@ export function BillPage() {
                         </ul>
                       ) : null}
                       {stock.noteFor(line) ? <span className="price-note">{priceNote(line)}</span> : null}
+                      {stock.costFor(line) != null ? <span className="cost-note">{t('bill.cost', { cost: money(stock.costFor(line)!), unit: line.unit || FALLBACK_UNIT })}</span> : null}
                       {stock.warnFor(line) ? (
                         <span className="stock-warn">
                           {stock.warnFor(line) === 'below' ? t('stock.warnBelow') : t('stock.warnAbove')}
@@ -1222,7 +1223,7 @@ export function BillPage() {
                   <div className="slip-price-cell">
                   <input
                     ref={(el) => { prices.current[line.itemId] = el; }}
-                    className="slip-price"
+                    className={'slip-price' + (lineHasSomething(line) && !(line.rate > 0) && !(priceText[line.itemId] ?? '').trim() ? ' price-missing' : '')}
                     inputMode="decimal"
                     aria-label={t('bill.priceOfLine', { n: index + 1 })}
                     placeholder={t('bill.price')}

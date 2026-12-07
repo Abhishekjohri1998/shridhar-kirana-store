@@ -201,6 +201,71 @@ const ONLINE_REFRESH = `
 true;
 `;
 
+/*
+ * Build 101: the pen and the stock page's boxes. The S Pen writes in the app's own boxes (Samsung's
+ * "S Pen to text" works on them) but not reliably in a web page's. So when a box in the stock page
+ * is tapped with the pen, the app shows its own writing strip under the page, filled with that box's
+ * text: whatever is written there goes straight into the box, and Done leaves it as if the box had
+ * been left (quick edit saves then). Fingers and the keyboard work in the page as before.
+ */
+const PEN_FIELDS = `
+(function () {
+  if (window.__appPen) return;
+  window.__appPen = true;
+  var lastPen = 0, seq = 0, cur = null;
+  function post(m) { try { window.ReactNativeWebView.postMessage(JSON.stringify(m)); } catch (e) {} }
+  function writable(el) {
+    if (!el || el.disabled || el.readOnly) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName !== 'INPUT') return false;
+    var t = (el.getAttribute('type') || 'text').toLowerCase();
+    return ['text', 'search', 'number', 'tel', 'email', 'url'].indexOf(t) >= 0;
+  }
+  function label(el) {
+    var l = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    if (!l && el.labels && el.labels[0]) l = el.labels[0].innerText || '';
+    if (!l) { var f = el.closest('label'); if (f) l = f.innerText || ''; }
+    return String(l).replace(/\\s+/g, ' ').trim().slice(0, 60);
+  }
+  function idOf(el) { if (!el.dataset.appField) el.dataset.appField = String(++seq); return el.dataset.appField; }
+  document.addEventListener('pointerdown', function (e) { if (e.pointerType === 'pen') lastPen = Date.now(); }, true);
+  document.addEventListener('focusin', function (e) {
+    var el = e.target;
+    if (!writable(el) || Date.now() - lastPen > 2500) return;
+    cur = el;
+    var mode = el.getAttribute('inputmode') || '';
+    post({ type: 'pen-field', id: idOf(el), value: el.value || '', label: label(el),
+      numeric: el.type === 'number' || mode === 'decimal' || mode === 'numeric', multiline: el.tagName === 'TEXTAREA' });
+  }, true);
+  document.addEventListener('input', function (e) {
+    if (e.target === cur && !window.__appSetting) post({ type: 'pen-field-value', id: idOf(cur), value: cur.value || '' });
+  }, true);
+  document.addEventListener('focusout', function (e) {
+    if (e.target === cur) post({ type: 'pen-field-out', id: idOf(cur) });
+  }, true);
+  window.__appSetField = function (id, v) {
+    var el = document.querySelector('[data-app-field="' + id + '"]');
+    if (!el) return;
+    var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    window.__appSetting = true;
+    try {
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally { window.__appSetting = false; }
+  };
+  window.__appDoneField = function (id) {
+    var el = document.querySelector('[data-app-field="' + id + '"]');
+    if (!el) return;
+    // Left as if by hand, so a page that saves on leaving a box (quick edit) saves. Not a pen tap:
+    // the strip must not open again for it.
+    lastPen = 0;
+    cur = null;
+    try { el.focus({ preventScroll: true }); el.blur(); } catch (e) {}
+  };
+})();
+true;
+`;
+
 const DROP_FOCUS = `
 try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
 true;
@@ -248,6 +313,10 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
      last one. Neither is repeated on later loads, so stock's own sign-out keeps working. */
   const [firstLoad, setFirstLoad] = useState<{ hash: string; forget: boolean; needPhone: boolean } | null>(null);
   const firstDone = useRef(false);
+  /** The stock page's box the pen tapped, mirrored in the app's own writing strip (build 101). */
+  const [penField, setPenField] = useState<{ id: string; value: string; label: string; numeric: boolean; multiline: boolean } | null>(null);
+  const penFocused = useRef(false);
+  const penLeft = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Bumped when Android kills the page to save memory: a fresh one opens in its place (build 97). */
   const [page, setPage] = useState(0);
   // The pen switch in Settings (build 100) takes effect on a fresh page.
@@ -393,11 +462,30 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   }, [active, canBack]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
-    let msg: { type?: string; name?: string; mime?: string; data?: string; token?: string; labels?: unknown[]; copies?: number };
+    let msg: { type?: string; name?: string; mime?: string; data?: string; token?: string; labels?: unknown[]; copies?: number; id?: unknown; value?: unknown; label?: unknown; numeric?: unknown; multiline?: unknown };
     try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
     // Only the stock site may speak to the app (see originOf).
     const stockOrigin = originOf(urlRef.current ?? '');
     if (!stockOrigin || originOf(e.nativeEvent.url ?? '') !== stockOrigin) return;
+    // The pen tapped a box in the page: the writing strip follows it (build 101).
+    if (msg.type === 'pen-field' && typeof msg.id === 'string') {
+      if (penLeft.current) clearTimeout(penLeft.current);
+      const m = msg as { id: string; value?: string; label?: string; numeric?: boolean; multiline?: boolean };
+      setPenField({ id: m.id, value: String(m.value ?? ''), label: String(m.label ?? ''), numeric: m.numeric === true, multiline: m.multiline === true });
+      return;
+    }
+    if (msg.type === 'pen-field-value' && typeof msg.id === 'string') {
+      const m = msg as { id: string; value?: string };
+      // Typed in the page itself: shown in the strip, unless the strip is being written in.
+      if (!penFocused.current) setPenField((f) => (f && f.id === m.id ? { ...f, value: String(m.value ?? '') } : f));
+      return;
+    }
+    if (msg.type === 'pen-field-out') {
+      if (penLeft.current) clearTimeout(penLeft.current);
+      // Leaving the page's box for the strip is not leaving it: the strip goes only when neither has it.
+      penLeft.current = setTimeout(() => { if (!penFocused.current) setPenField(null); }, 400);
+      return;
+    }
     if (msg.type === 'session') {
       // The window's session is always one the app gave it (it has no sign-in of its own inside
       // the app), or the same person's again after a PIN change: kept, so the next start has it.
@@ -467,6 +555,17 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
       await Sharing.shareAsync(file, { mimeType: msg.mime, dialogTitle: safe });
     }
   }, [shop.keepStockToken, shop.renewStockToken, shop.signOut, onOpenSettings, printer]);
+
+  /** The writing strip's Done: the page's box is left as if by hand, and the strip goes. */
+  const penDone = () => {
+    const f = penField;
+    penFocused.current = false;
+    setPenField(null);
+    if (f) web.current?.injectJavaScript('try{window.__appDoneField(' + JSON.stringify(f.id) + ')}catch(e){};true;');
+  };
+  // Off screen, or a fresh page: no strip.
+  useEffect(() => { if (!active) setPenField(null); }, [active]);
+  useEffect(() => { setPenField(null); }, [page]);
 
   /* Settings asks for a stock page (places, people, ...): go there once the window has loaded. */
   const loadedOnce = useRef(false);
@@ -563,7 +662,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
           }
           if (!activeRef.current) { web.current?.injectJavaScript(DROP_FOCUS); }
         }}
-        injectedJavaScript={REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH}
+        injectedJavaScript={REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + PEN_FIELDS}
         // Never Android's own "Error loading page / ERR_CONNECTION_RESET": a blank view, with our
         // overlay over it.
         renderError={() => <View style={styles.fill} />}
@@ -574,6 +673,33 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
           if (s.url && /^https?:/i.test(s.url) && !/^data:|chrome-error:/i.test(s.url)) lastUrl.current = s.url;
         }}
       />
+      {penField && active ? (
+        <View style={styles.penBar}>
+          <Text style={styles.penLabel} numberOfLines={1}>{'✍ ' + (penField.label || t('stock.penWrite'))}</Text>
+          <View style={styles.penRow}>
+            <TextInput
+              style={styles.penInput}
+              value={penField.value}
+              autoFocus
+              multiline={penField.multiline}
+              keyboardType={penField.numeric ? 'decimal-pad' : 'default'}
+              placeholder={t('stock.penWrite')}
+              placeholderTextColor={C.faint}
+              onFocus={() => { penFocused.current = true; }}
+              onBlur={() => { penFocused.current = false; }}
+              onChangeText={(v) => {
+                setPenField((f) => (f ? { ...f, value: v } : f));
+                web.current?.injectJavaScript('try{window.__appSetField(' + JSON.stringify(penField.id) + ',' + JSON.stringify(v) + ')}catch(e){};true;');
+              }}
+              onSubmitEditing={() => penDone()}
+              returnKeyType="done"
+            />
+            <Pressable style={styles.penDone} onPress={() => penDone()} accessibilityRole="button">
+              <Text style={styles.btnText}>{t('stock.penDone')}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       {loading && failingSince === null ? (
         <View style={styles.loadingBar} pointerEvents="none">
           <ActivityIndicator color={C.accent} />
@@ -638,4 +764,12 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: C.lineStrong, paddingHorizontal: 14, paddingVertical: 6,
   },
   stripText: { color: C.soft, fontWeight: '600' },
+  penBar: { backgroundColor: C.card, borderTopWidth: 1, borderColor: C.lineStrong, paddingHorizontal: 10, paddingVertical: 8, gap: 6 },
+  penLabel: { color: C.soft, fontWeight: '700' },
+  penRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  penInput: {
+    flex: 1, minHeight: 52, fontSize: 20, color: C.ink, backgroundColor: C.bg, borderWidth: 1, borderColor: C.accent,
+    borderRadius: R.sm, paddingHorizontal: 12, paddingVertical: 8,
+  },
+  penDone: { backgroundColor: C.accent, borderRadius: R.pill, paddingHorizontal: 20, paddingVertical: 12 },
 });

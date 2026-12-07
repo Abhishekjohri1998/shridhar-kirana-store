@@ -285,6 +285,15 @@ console.log('\nThe barcode scanner (build 87): a scan, told from typing');
   eq('the same typed by a person, 120 ms apart: not a scan', scan('8909081007804', 120), null);
   eq('a fast typist at 60 ms: still typing', scan('890908', 60), null);
   eq('a short run is not a scan', scan('12345', 5), null);
+  // Build 101: a slower scanner, digits ~70 ms apart, sent its code into the price box as typing.
+  eq('a slower scanner, 13 digits 70 ms apart and Enter as quick: the code', scan('8909081007804', 70), '8909081007804');
+  eq('slow, but only seven digits: typing', scan('8909081', 70), null);
+  eq('slow letters are typing', scan('ABCDEFGHJK', 70), null);
+  eq('slow digits with a late Enter: typing', scan('8909081007804', 70, 250), null);
+  eq('a check digit finds the code at the end of a box', JSON.stringify(S.scanInBox('8' + '8909081007804')), JSON.stringify({ code: '8909081007804', before: '8' }));
+  eq('a price is never taken for one', S.scanInBox('1250'), null);
+  eq('eight digits with no check digit: all of them', S.scanInBox('12345678').code, '12345678');
+  eq('EAN-8 is found too', S.barcodeTail('96385074'), '96385074');
   eq('six is enough', scan('123456', 5), '123456');
   eq('an Enter that comes late is typing', scan('8909081007804', 5, 200), null);
   eq('letters and a dash, from the shop\'s own labels', scan('AB-1234', 8), 'AB-1234');

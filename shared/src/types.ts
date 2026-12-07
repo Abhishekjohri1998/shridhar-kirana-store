@@ -409,6 +409,12 @@ export type Payment = {
   createdAt: string;
   cancelled?: boolean;
   cancelledAt?: string | null;
+  /**
+   * 'oldBalance' (build 101): what the customer already owed before the shop used this book, entered
+   * by hand. Stored as a payment of minus that much, so every sum that adds payments up -- their
+   * balance, a cancel -- comes out right without knowing about it. Shown as a positive amount.
+   */
+  kind?: 'oldBalance';
 };
 
 /** Who signed in on the tablet, as stock's accounts say. */
@@ -442,6 +448,8 @@ export type StockUnit = {
   basePrice?: number;
   /** Quantity slabs, when stock sends them: from `minQty` of this unit, `rate` each. */
   slabs?: { minQty: number; rate: number }[];
+  /** What one costs the shop, when stock has it (build 101): shown small under the line. */
+  cost?: number;
 };
 
 export type StockItem = {

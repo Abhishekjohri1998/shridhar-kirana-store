@@ -64,13 +64,21 @@ every screen. Hidden tabs are frozen with `ShopGate`/`PrintGate`, and `InkPad` r
 **Build 99:** the pen wakes only the page under it (`pageAt`, `isPage` in `withStylus.js`), never one
 that already has the focus, and the 1x1 receipt renderer never takes the focus. The printer is let go
 45 s after the last slip (`releasePrinterLater` in `bluetooth.ts`) so other apps can print; a held
-connection another app took over is replaced before the first band, never half way.
+connection another app took over is replaced before the first band, never half way. Build 101: let go
+3 s after the slip, not 45.
 
 **Build 100:** WebViews are left with the handwriting setting their page gives them (Chrome starts
 handwriting itself, over text boxes only); forcing Android's on (builds 69-99) made a pen stroke anywhere
 in the stock page count as handwriting. The old way is a switch, Settings -> This device (`webPen.ts`,
 `setWebHandwriting`, `webPen` in `withStylus.js`). Billing's item suggestions and unit chips come from
 stock already ordered by sales.
+
+**Build 101:** a pen tap on a box in the stock page opens the app's own writing strip under it
+(`PEN_FIELDS` in `StockScreen.tsx`; S Pen to text works in a native box, not reliably in a page's);
+what is written there goes into the page's box, Done leaves the box. A slower scanner (digits up to
+`SCAN_SLOW_GAP_MS` apart) is a scan, and a code typed into a number box is taken out at Enter
+(`scanInBox`, `scanFromBox`). Old balances are payments of minus that much (`Payment.kind 'oldBalance'`,
+`POST /customers/:id/old-balance`, `oldBalanceOf`). Stock sends each unit's cost; it shows under the line.
 
 ## Rules that have cost real time before
 

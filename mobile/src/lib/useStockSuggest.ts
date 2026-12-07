@@ -500,6 +500,13 @@ export function useStockSuggest() {
     return n && n.qty === line.qty ? n : null;
   };
 
+  /** What one of the line's unit costs the shop, when stock has it (build 101); null otherwise. */
+  const costFor = (line: BillLine): number | null => {
+    if (!line.stockItemId) return null;
+    const u = units[line.itemId]?.find((x) => x.code === line.unit);
+    return u && typeof u.cost === 'number' && u.cost > 0 ? u.cost : null;
+  };
+
   /** Outside the unit's usual range, by the shopkeeper's price or by stock's own quote. */
   const warnFor = (line: BillLine): 'below' | 'above' | null => {
     if (!on || !line.stockItemId) return null;
@@ -534,6 +541,7 @@ export function useStockSuggest() {
     onPriceTyped,
     onLineRate,
     noteFor,
+    costFor,
     warnFor,
   };
 }

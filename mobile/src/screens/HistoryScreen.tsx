@@ -130,14 +130,14 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
         rows.map((row) => row.kind === 'pay' ? (
           <View key={row.pay.id} style={styles.row}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.no}>{t('pay.row')}</Text>
+              <Text style={styles.no}>{row.pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</Text>
               <Text style={styles.when}>
                 {stamp(row.pay.at)}
                 {row.pay.note ? ' · ' + row.pay.note : ''}
                 {row.pay.cancelled ? ' · ' + t('pay.cancelled') : ''}
               </Text>
             </View>
-            <Text style={styles.total}>{row.pay.cancelled ? '—' : money(row.pay.amount)}</Text>
+            <Text style={styles.total}>{row.pay.cancelled ? '—' : money(Math.abs(row.pay.amount))}</Text>
           </View>
         ) : (({ bill }) => (
           <Pressable key={bill.no} style={styles.row} onPress={() => setOpen(bill)}>

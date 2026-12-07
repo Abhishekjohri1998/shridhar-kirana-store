@@ -388,6 +388,24 @@ api.post('/customers/:id/payments', handler(async (req, res) => {
   res.status(201).json({ payment, customer });
 }));
 
+/*
+ * What a customer owed before the shop used this book (build 101): added to their balance as a
+ * payment of minus that much (Payment.kind 'oldBalance'), so it cancels like a payment does.
+ */
+api.post('/customers/:id/old-balance', handler(async (req, res) => {
+  const id = z.string().trim().min(1).max(80).parse(req.params.id);
+  const body = paymentBody.parse(req.body);
+  const payment = await getRepo().createPayment(id, {
+    amount: -body.amount,
+    kind: 'oldBalance',
+    ...(body.at ? { at: new Date(body.at).toISOString() } : {}),
+    ...(body.note ? { note: body.note } : {}),
+  });
+  if (!payment) throw new HttpError(404, 'No such customer');
+  const customer = await getRepo().getCustomer(id);
+  res.status(201).json({ payment, customer });
+}));
+
 api.post('/customers', handler(async (req, res) => {
   const body = customerBody.parse(req.body);
   if (!body.name && !body.nameKn && !body.phone) {

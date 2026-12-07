@@ -437,8 +437,30 @@ function quotationEdits() {
   }
 }
 
+/** Build 101: the shop's list after APK 100. */
+function build101() {
+  console.log('\nBuild 101');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  const bill = rd('mobile/src/screens/BillScreen.tsx');
+  const web = rd('client/src/pages/BillPage.tsx');
+  check('tablet: a scan typed into a quantity, rate or price box is taken out and scanned',
+    ['scanFromBox(id, qtyText[id])', 'scanFromBox(id, rateBox[id])', 'scanFromBox(line.itemId, priceText[line.itemId])'].every((x) => bill.includes(x)));
+  check('and the line goes back to how it was when the box got the cursor', (bill.match(/snapLine\(line\)/g) || []).length === 3);
+  check('tablet: the price box is light red until there is a price', bill.includes('!blank && !(line.rate > 0) && !(priceText[line.itemId] ?? \'\').trim() && styles.priceMissing'));
+  check('web: the same', web.includes("' price-missing'"));
+  check('tablet: a long name in the suggestions goes on to more lines', bill.includes('<Text style={styles.stockName} numberOfLines={3}>'));
+  check('both: the cost under the line, when stock has it', bill.includes("t('bill.cost'") && web.includes("t('bill.cost'"));
+  const stock = rd('mobile/src/screens/StockScreen.tsx');
+  check('stock tab: a pen tap on a box opens the app\'s own writing strip', /PEN_FIELDS/.test(stock) && stock.includes("e.pointerType === 'pen'") && stock.includes('REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + PEN_FIELDS'));
+  check('its labels keep their spaces (the pattern survives the template)', stock.includes("replace(/\\\\s+/g, ' ')"));
+  check('Done never reopens it', /lastPen = 0;\n    cur = null;\n    try \{ el\.focus/.test(stock));
+  eq('the printer is let go a few seconds after the slip', /let releaseAfterMs = 3000;/.test(rd('mobile/src/print/bluetooth.ts')), true);
+  eq('an old balance is counted from the payments', shared.oldBalanceOf([{ amount: -750, kind: 'oldBalance' }, { amount: 300 }, { amount: -100, kind: 'oldBalance', cancelled: true }]), 750);
+}
+
 async function main() {
   offlineFlag();
+  build101();
   quotationEdits();
   priceTellsQty();
   steady();

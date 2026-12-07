@@ -42,7 +42,9 @@ const CONNECT_TIMEOUT_MS = 30000;
  * app could not print, and when it took the printer over, the next slip here failed until the chip
  * was tapped. Within this time the next bill prints at once on the same connection.
  */
-let releaseAfterMs = 45000;
+// Build 101: a few seconds, not 45 -- the printer takes one app at a time, and the shop's other app
+// lost it for as long as this one held it. A few seconds still covers a second copy or a label run.
+let releaseAfterMs = 3000;
 let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Tests shorten the wait. */

@@ -137,3 +137,13 @@ export function customerShowCounts(list: readonly Customer[], days: number, now 
   for (const c of list) for (const show of CUSTOMER_SHOWS) if (customerShows(c, { show, days }, now)) out[show] += 1;
   return out;
 }
+
+/**
+ * The old balances entered for a customer (Payment.kind 'oldBalance', build 101), added up, from
+ * their list of payments: what they owed before this book. Cancelled ones do not count.
+ */
+export function oldBalanceOf(payments: { amount: number; kind?: string; cancelled?: boolean }[] | undefined): number {
+  let sum = 0;
+  for (const p of payments ?? []) if (p.kind === 'oldBalance' && !p.cancelled) sum += -p.amount;
+  return Math.round(sum * 100) / 100;
+}

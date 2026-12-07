@@ -1472,6 +1472,24 @@ async function main() {
     eq('a customer can be removed', customerRemoved.status, 204);
     eq('their past bills survive it', (await call('/api/bills/' + partly.body.no, { headers: auth })).body.customer.name, 'Ramesh Kumar');
 
+    console.log('\nAn old balance a customer already owes (build 101)');
+    {
+      const get = (p) => call(p, { headers: auth });
+      const oc = (await post('/api/customers', { name: 'Old Balance Customer', phone: '9123400077' })).body;
+      const added = await post('/api/customers/' + oc.id + '/old-balance', { amount: 750, note: 'From the old book' });
+      eq('an old balance is added', added.status, 201);
+      check('kept as minus that much, marked as an old balance', added.body.payment.amount === -750 && added.body.payment.kind === 'oldBalance' && added.body.payment.note === 'From the old book', JSON.stringify(added.body.payment));
+      eq('and it is what they owe now', added.body.customer.balance, 750);
+      const bill = (await post('/api/bills', { lines: [{ itemId: 'ob1', nameEn: 'Rice', qty: 1, rate: 100 }], customerId: oc.id, paid: 0, showBalance: true })).body;
+      check('the next bill carries it as what they owed walking in', bill.previousBalance === 750 && bill.balance === 850, JSON.stringify({ prev: bill.previousBalance, bal: bill.balance }));
+      const paid = (await post('/api/customers/' + oc.id + '/payments', { amount: 300 })).body;
+      eq('a payment after it comes off as usual', paid.customer.balance, 550);
+      eq('cancelling the old balance takes it back off', (await post('/api/payments/' + added.body.payment.id + '/cancel', {})).status, 200);
+      eq('so they owe the bill less the payment', (await get('/api/customers/' + oc.id)).body.customer.balance, -200);
+      eq('a zero old balance is refused', (await post('/api/customers/' + oc.id + '/old-balance', { amount: 0 })).status, 400);
+      eq('for nobody, refused', (await post('/api/customers/nobody/old-balance', { amount: 10 })).status, 404);
+    }
+
     console.log('\nQuotations: estimates that are never sales');
     {
       const get = (p) => call(p, { headers: auth });

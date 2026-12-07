@@ -5,7 +5,7 @@ import {
   CUSTOMER_SHOWS, CUSTOMER_SORTS, customerShowCounts, defaultDir, filterCustomers, knownTowns, readCustomerView, townOf,
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
-  stamp, type Bill, type Customer, type Payment, whatsappNumber,
+  stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf,
 } from '@shridhar/shared';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
@@ -35,13 +35,16 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   const [draft, setDraft] =
     useState<{
       id?: string; name: string; nameKn: string; phone: string; address: string; notes: string;
+      /** A new customer's old balance, as typed (build 101). */
+      old?: string;
       /** Numbers after the first, and the WhatsApp one. */
       more: string[]; whatsapp: string;
       /** Other names as typed, separated by commas; and the town. */
       aliases: string; town: string;
     } | null>(null);
   /** The "Receive payment" form, open for the customer being looked at. */
-  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null } | null>(null);
+  /** Money received, or (build 101) an old balance they already owe. */
+  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; old?: boolean } | null>(null);
   const [paying, setPaying] = useState(false);
   /** The one bill being looked at, from this customer's list. */
   const [bill, setBill] = useState<Bill | null>(null);
@@ -126,8 +129,9 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       setError(fields.error);
       return;
     }
+    const oldAmount = !draft.id && draft.old ? Number(draft.old.replace(/[^\d.]/g, '')) : 0;
     try {
-      await api.saveCustomer({
+      const saved = await api.saveCustomer({
         ...(draft.id ? { id: draft.id } : {}),
         name: fields.name,
         nameKn: fields.nameKn,
@@ -139,6 +143,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
         aliases: draft.aliases.split(/[,\n]/).map((a) => a.trim()).filter(Boolean),
         town: draft.town.trim(),
       });
+      // A new customer who already owes: that much goes on their balance straight away.
+      if (oldAmount > 0 && saved?.id) await api.addOldBalance(saved.id, { amount: oldAmount, note: '' });
       setDraft(null);
       setError(null);
       await load();
@@ -176,7 +182,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     }
     setPaying(true);
     try {
-      await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() });
+      if (pay.old) await api.addOldBalance(open.customer.id, { amount, at, note: pay.note.trim() });
+      else await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() });
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
       await load();
@@ -189,7 +196,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
 
   const askCancelPayment = (p: Payment) => {
     if (p.cancelled || !open) return;
-    Alert.alert(t('pay.cancel'), t('pay.cancelAsk', { amount: money(p.amount) }), [
+    Alert.alert(t('pay.cancel'), p.kind === 'oldBalance' ? t('pay.oldCancelAsk', { amount: money(-p.amount) }) : t('pay.cancelAsk', { amount: money(p.amount) }), [
       { text: t('common.close'), style: 'cancel' },
       {
         text: t('pay.cancel'),
@@ -500,13 +507,17 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               </View>
               <View style={styles.stat}>
                 <Text style={styles.statLabel}>{t('cs.paid')}</Text>
-                <Text style={styles.statValue}>{money(open.customer.totalPaid)}</Text>
+                {/* Money actually received: an old balance is kept as minus that much, so it is added back. */}
+                <Text style={styles.statValue}>{money(open.customer.totalPaid + oldBalanceOf(open.payments))}</Text>
               </View>
               <View style={styles.stat}>
                 <Text style={styles.statLabel}>{t('cs.balance')}</Text>
                 <Text style={styles.statValue}>{money(open.customer.balance)}</Text>
               </View>
             </View>
+            {oldBalanceOf(open.payments) > 0 ? (
+              <Text style={styles.small}>{t('cs.oldIncluded', { amount: money(oldBalanceOf(open.payments)) })}</Text>
+            ) : null}
             <Text style={styles.small}>
               {(customerPhones(open.customer).length ? customerPhones(open.customer).join(', ') + ' · ' : '') +
                 t('cs.since', { date: stamp(open.customer.since) }) +
@@ -535,12 +546,18 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null })}
             />
             <View style={{ height: 6 }} />
+            <Button
+              label={t('pay.oldAdd')}
+              tone="plain"
+              onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null, old: true })}
+            />
+            <View style={{ height: 6 }} />
 
             {/* Money received with no bill, newest first, each with its time and remarks. */}
             {(open.payments ?? []).map((p) => (
               <Pressable key={p.id} style={styles.row} onPress={() => askCancelPayment(p)}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: C.ink }}>{t('pay.row')}</Text>
+                  <Text style={{ color: C.ink }}>{p.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</Text>
                   <Text style={styles.small}>
                     {stamp(p.at)}
                     {p.note ? ' · ' + p.note : ''}
@@ -549,7 +566,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                 </View>
                 <View style={styles.right}>
                   <Text style={[styles.name, p.cancelled ? { color: C.soft, textDecorationLine: 'line-through' } : null]}>
-                    {money(p.amount)}
+                    {money(Math.abs(p.amount))}
                   </Text>
                 </View>
               </Pressable>
@@ -602,13 +619,13 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       {/* A sibling, never nested, like the bill above. */}
       <Dialog
         visible={pay != null}
-        title={t('pay.receive')}
+        title={pay?.old ? t('pay.oldTitle') : t('pay.receive')}
         onClose={() => setPay(null)}
         footer={
           <>
             <Button label={t('common.cancel')} tone="plain" onPress={() => setPay(null)} style={{ flex: 1 }} />
             <Button
-              label={t('pay.save')}
+              label={pay?.old ? t('pay.oldSave') : t('pay.save')}
               disabled={paying}
               onPress={() => void receive()}
               style={{ flex: 1 }}
@@ -619,6 +636,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
         {pay ? (
           <View>
             {pay.error ? <ErrorText>{pay.error}</ErrorText> : null}
+            {pay.old ? <Text style={styles.small}>{t('pay.oldHint')}</Text> : null}
             <Field
               label={t('pay.amount')}
               value={pay.amount}
@@ -754,6 +772,15 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               hint={t('cs.notesHint')}
               onChangeText={(notes) => setDraft((d) => (d ? { ...d, notes } : d))}
             />
+            {draft.id ? null : (
+              <Field
+                label={t('cs.oldBalance')}
+                value={draft.old ?? ''}
+                keyboardType="decimal-pad"
+                hint={t('pay.oldHint')}
+                onChangeText={(old) => setDraft((d) => (d ? { ...d, old } : d))}
+              />
+            )}
             {draft.id ? (
               <Button
                 label={t('cs.removeCustomer')}

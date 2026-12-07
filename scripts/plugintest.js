@@ -228,7 +228,9 @@ console.log('\nThe barcode scanner (build 87)');
   check('the same numbers as shared/src/scan.ts',
     mod.includes('const val SCAN_MIN_CHARS = ' + shared.SCAN_MIN_CHARS + '\n')
     && mod.includes('const val SCAN_MAX_GAP_MS = ' + shared.SCAN_MAX_GAP_MS + 'L\n')
-    && mod.includes('const val SCAN_MAX_CHARS = ' + shared.SCAN_MAX_CHARS + '\n'));
+    && mod.includes('const val SCAN_MAX_CHARS = ' + shared.SCAN_MAX_CHARS + '\n')
+    && mod.includes('const val SCAN_SLOW_GAP_MS = ' + shared.SCAN_SLOW_GAP_MS + 'L\n')
+    && mod.includes('const val SCAN_SLOW_MIN_CHARS = ' + shared.SCAN_SLOW_MIN_CHARS + '\n'));
   check('only while JavaScript switches it on', mod.includes('@ReactMethod fun setScanCatch(on: Boolean) {') && mod.includes('if (!scanCatch || !physical) {'));
   check('never the on-screen keyboard', mod.includes('ev.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD && ev.device?.isVirtual != true'));
   check('after shortcuts and the unit list, before the text-box test',
@@ -236,6 +238,7 @@ console.log('\nThe barcode scanner (build 87)');
     && mod.indexOf('if (onScanKey(ev)) return true') < mod.indexOf('if (focus !is EditText) return false'));
   check('one decision per event, pre-IME and dispatch alike', mod.includes('if (ev === lastScanEv && sig == lastScanSig) return lastScanResult'));
   check('a scan uses up its Enter and the Enter\'s up', /scanHeld\.size >= SCAN_MIN_CHARS[\s\S]*?takenDown\.add\(ev\.keyCode\)[\s\S]*?emitScan/.test(mod));
+  check('build 101: a slower run of digits is a scan too', mod.includes('val slow = scanDigits && gap <= SCAN_SLOW_GAP_MS && scanHeld.size >= SCAN_SLOW_MIN_CHARS'));
   check('anything else hands the held keys on, in order', mod.includes('fun flushHeld() {') && mod.includes('activity.dispatchKeyEvent(KeyEvent(ev))'));
   check('held keys are handed on after the gap even with no next key', mod.includes('scanHandler.postDelayed(flushLater, SCAN_MAX_GAP_MS + 10)'));
   check('replayed keys are not held again', mod.includes('if (replaying) return false'));

@@ -199,6 +199,7 @@ const paymentSchema = new Schema<Payment>(
     createdAt: { type: String, required: true },
     cancelled: { type: Boolean, required: false, default: false },
     cancelledAt: { type: String, required: false, default: null },
+    kind: { type: String, required: false, enum: ['oldBalance'] },
   },
   { versionKey: false },
 );
@@ -952,11 +953,12 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return res.deletedCount > 0;
     },
 
-    async createPayment(customerId, { amount, at, note }) {
+    async createPayment(customerId, { amount, at, note, kind }) {
       const now = new Date().toISOString();
       const payment: Payment = {
         id: makePaymentId(), customerId, amount: round2(amount),
         at: at ?? now, note: note ?? '', createdAt: now, cancelled: false, cancelledAt: null,
+        ...(kind ? { kind } : {}),
       };
       // The figures first, and only for a customer who exists; undone if the record fails.
       const moved = await Customers.updateOne({ id: customerId }, { $inc: { totalPaid: payment.amount } });

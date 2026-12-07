@@ -23,7 +23,7 @@ import {
   type Bill,
   type Customer,
   type Payment,
-  whatsappNumber,
+  whatsappNumber, oldBalanceOf,
 } from '@shridhar/shared';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
@@ -49,7 +49,8 @@ export function CustomersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ customer: Customer; bills: Bill[]; payments?: Payment[] } | null>(null);
-  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null } | null>(null);
+  /** Money received, or (build 101) an old balance they already owe. */
+  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; old?: boolean } | null>(null);
   /** The one bill being looked at, from this customer's list. */
   const [bill, setBill] = useState<Bill | null>(null);
   const [draft, setDraft] =
@@ -58,6 +59,8 @@ export function CustomersPage() {
       more: string[]; whatsapp: string;
       /** Other names as typed, separated by commas; and the town. */
       aliases: string; town: string;
+      /** A new customer's old balance, as typed (build 101). */
+      old?: string;
     } | null>(null);
   const navigate = useNavigate();
   /** "Make bill" on a customer's profile: a bill with them on it, on the Bill screen. */
@@ -77,7 +80,8 @@ export function CustomersPage() {
     const at = parseLocalInput(pay.when);
     if (!at) { setPay({ ...pay, error: t('pay.badWhen') }); return; }
     try {
-      await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() });
+      if (pay.old) await api.addOldBalance(open.customer.id, { amount, at, note: pay.note.trim() });
+      else await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() });
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
       await load();
@@ -88,7 +92,7 @@ export function CustomersPage() {
 
   const cancelPayment = async (p: Payment) => {
     if (!open || p.cancelled) return;
-    if (!window.confirm(t('pay.cancelAsk', { amount: money(p.amount) }))) return;
+    if (!window.confirm(p.kind === 'oldBalance' ? t('pay.oldCancelAsk', { amount: money(-p.amount) }) : t('pay.cancelAsk', { amount: money(p.amount) }))) return;
     try {
       await api.cancelPayment(p.id);
       setOpen(await api.getCustomer(open.customer.id));
@@ -172,8 +176,9 @@ export function CustomersPage() {
       setError(fields.error);
       return;
     }
+    const oldAmount = !draft.id && draft.old ? Number(draft.old.replace(/[^\d.]/g, '')) : 0;
     try {
-      await api.saveCustomer({
+      const saved = await api.saveCustomer({
         ...(draft.id ? { id: draft.id } : {}),
         name: fields.name,
         nameKn: fields.nameKn,
@@ -185,6 +190,8 @@ export function CustomersPage() {
         aliases: draft.aliases.split(/[,\n]/).map((a) => a.trim()).filter(Boolean),
         town: draft.town.trim(),
       });
+      // A new customer who already owes: that much goes on their balance straight away.
+      if (oldAmount > 0 && saved?.id) await api.addOldBalance(saved.id, { amount: oldAmount, note: '' });
       setDraft(null);
       setError(null);
       await load();
@@ -498,13 +505,17 @@ export function CustomersPage() {
             </div>
             <div className="stat">
               <span className="muted small">{t('cs.paid')}</span>
-              <strong>{money(open.customer.totalPaid)}</strong>
+              {/* Money actually received: an old balance is kept as minus that much, so it is added back. */}
+              <strong>{money(open.customer.totalPaid + oldBalanceOf(open.payments))}</strong>
             </div>
             <div className="stat">
               <span className="muted small">{t('cs.balance')}</span>
               <strong>{money(open.customer.balance)}</strong>
             </div>
           </div>
+          {oldBalanceOf(open.payments) > 0 ? (
+            <p className="muted small" style={{ marginTop: -6 }}>{t('cs.oldIncluded', { amount: money(oldBalanceOf(open.payments)) })}</p>
+          ) : null}
 
           <p className="muted small">
             {open.customer.phone ? customerPhones(open.customer).join(', ') + ' · ' : ''}
@@ -534,6 +545,8 @@ export function CustomersPage() {
 
           {pay ? (
             <div className="card" style={{ padding: 12, marginBottom: 12 }}>
+              {pay.old ? <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{t('pay.oldTitle')}</p> : null}
+              {pay.old ? <p className="muted small" style={{ marginTop: 0 }}>{t('pay.oldHint')}</p> : null}
               {pay.error ? <p className="error">{pay.error}</p> : null}
               <div className="field">
                 <label htmlFor="p-amount">{t('pay.amount')}</label>
@@ -551,12 +564,15 @@ export function CustomersPage() {
                   onChange={(e) => setPay({ ...pay, note: e.target.value })} />
               </div>
               <button className="btn plain" onClick={() => setPay(null)}>{t('common.cancel')}</button>{' '}
-              <button className="btn" onClick={() => void receive()}>{t('pay.save')}</button>
+              <button className="btn" onClick={() => void receive()}>{pay.old ? t('pay.oldSave') : t('pay.save')}</button>
             </div>
           ) : (
             <p>
               <button className="btn plain" onClick={() => setPay({ amount: '', when: localInput(), note: '', error: null })}>
                 {t('pay.receive')}
+              </button>{' '}
+              <button className="btn plain" onClick={() => setPay({ amount: '', when: localInput(), note: '', error: null, old: true })}>
+                {t('pay.oldAdd')}
               </button>
             </p>
           )}
@@ -567,13 +583,13 @@ export function CustomersPage() {
                 <button key={p.id} className="list-row" onClick={() => void cancelPayment(p)}
                   title={p.cancelled ? '' : t('pay.cancel')}>
                   <span className="grow">
-                    <span style={{ display: 'block' }}>{t('pay.row')}</span>
+                    <span style={{ display: 'block' }}>{p.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</span>
                     <span className="muted small">
                       {stamp(p.at)}{p.note ? ' · ' + p.note : ''}{p.cancelled ? ' · ' + t('pay.cancelled') : ''}
                     </span>
                   </span>
                   <span style={{ fontWeight: 700, textDecoration: p.cancelled ? 'line-through' : undefined }}>
-                    {money(p.amount)}
+                    {money(Math.abs(p.amount))}
                   </span>
                 </button>
               ))}
@@ -714,6 +730,14 @@ export function CustomersPage() {
               />
               <p className="muted small">{t('cs.notesHint')}</p>
             </div>
+            {draft.id ? null : (
+              <div className="field">
+                <label htmlFor="c-old">{t('cs.oldBalance')}</label>
+                <input id="c-old" className="input" inputMode="decimal" value={draft.old ?? ''}
+                  onChange={(e) => setDraft({ ...draft, old: e.target.value })} />
+                <p className="muted small">{t('pay.oldHint')}</p>
+              </div>
+            )}
             {draft.id ? (
               <button
                 className="btn danger"

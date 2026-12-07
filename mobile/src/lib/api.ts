@@ -388,6 +388,12 @@ export const api = {
       '/customers/' + encodeURIComponent(id),
     ),
   /** Money received with no bill. */
+  /** What they owed before this book, added to their balance (build 101). */
+  addOldBalance: (customerId: string, input: { amount: number; at?: string; note?: string }) =>
+    request<{ payment: Payment; customer: Customer }>(
+      '/customers/' + encodeURIComponent(customerId) + '/old-balance',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   receivePayment: (customerId: string, input: { amount: number; at?: string; note?: string }) =>
     request<{ payment: Payment; customer: Customer }>(
       '/customers/' + encodeURIComponent(customerId) + '/payments',

@@ -1939,5 +1939,8 @@ select.input {
 .calc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .calc-keys .pay-all { align-self: stretch; }
 
+/* No price on a line that has something on it yet (build 101). */
+.slip-price.price-missing { background: #fdeceb; border-color: #e9a8a0; }
+.cost-note { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--ink-500); }
 /* A price that has said its quantity: "110 at 10 = 11 pc". */
 .price-note { display: block; margin-top: 2px; font-size: 0.82rem; font-weight: 700; color: var(--brand-700); }

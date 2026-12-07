@@ -441,7 +441,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
-    createPayment(customerId, { amount, at, note }) {
+    createPayment(customerId, { amount, at, note, kind }) {
       return serial(async () => {
         const row = db.customers.find((c) => c.id === customerId);
         if (!row) return null;
@@ -449,6 +449,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         const payment: Payment = {
           id: makePaymentId(), customerId, amount: round2(amount),
           at: at ?? now, note: note ?? '', createdAt: now,
+          ...(kind ? { kind } : {}),
         };
         row.totalPaid = round2(row.totalPaid + payment.amount);
         db.payments.push(payment);

@@ -1167,7 +1167,7 @@ async function sharingChecks() {
     check('only the first part went', p.log.filter((l) => l.startsWith('connectToDevice')).length === 0);
   }
   await wait(80);
-  bt.setPrinterReleaseForTests(45000);
+  bt.setPrinterReleaseForTests(3000);
 }
 
 transportChecks()

@@ -121,12 +121,12 @@ export function HistoryPage() {
           {rows.map(({ bill, pay }) => pay ? (
             <div key={pay.id} className="list-row">
               <span className="grow">
-                <span style={{ display: 'block', fontWeight: 700 }}>{t('pay.row')}</span>
+                <span style={{ display: 'block', fontWeight: 700 }}>{pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</span>
                 <span className="muted small">
                   {stamp(pay.at)}{pay.note ? ' · ' + pay.note : ''}{pay.cancelled ? ' · ' + t('pay.cancelled') : ''}
                 </span>
               </span>
-              <span style={{ fontWeight: 700 }}>{pay.cancelled ? '—' : money(pay.amount)}</span>
+              <span style={{ fontWeight: 700 }}>{pay.cancelled ? '—' : money(Math.abs(pay.amount))}</span>
             </div>
           ) : bill ? (
             <button key={bill.no} className="list-row" onClick={() => setOpen(bill)}>

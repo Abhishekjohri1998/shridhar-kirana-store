@@ -72,7 +72,7 @@ export type CustomerInput = {
   whatsapp?: string;
 };
 
-export type NewPayment = { amount: number; at?: string; note?: string };
+export type NewPayment = { amount: number; at?: string; note?: string; kind?: 'oldBalance' };
 
 /** The stored contact fields of a customer, from whatever an input carried. */
 export function contactsOf(input: { phone: string; phones?: string[]; whatsapp?: string }):

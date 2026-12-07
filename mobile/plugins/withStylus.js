@@ -87,6 +87,9 @@
  *     a button, writing next to a box) was taken as handwriting and lost. Now WebViews are left as
  *     the page sets them, unless the shop switches the old way back on (Settings -> This device ->
  *     setWebHandwriting); only then do the pen-over-page kick and the forcing run.
+ * 17. Build 101: a slower scanner (digits up to SCAN_SLOW_GAP_MS apart, at least
+ *     SCAN_SLOW_MIN_CHARS of them, Enter as quickly) is a scan too; its code used to land in the
+ *     price box as typing. Letters keep the strict gap.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -595,6 +598,12 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     /** Build 87, the scanner: the same numbers as shared/src/scan.ts. */
     const val SCAN_MIN_CHARS = 6
     const val SCAN_MAX_GAP_MS = 40L
+    /** Build 101: a run of digits may come this slowly and still be a scan, if this long (shared/src/scan.ts). */
+    const val SCAN_SLOW_GAP_MS = 100L
+    const val SCAN_SLOW_MIN_CHARS = 8
+    /** The held run is all digits so far, and every gap in it was within SCAN_MAX_GAP_MS. */
+    private var scanDigits = true
+    private var scanAllFast = true
     const val SCAN_MAX_CHARS = 32
     @Volatile private var scanCatch = false
     /** Key downs held while a run might be a scan, oldest first. Touched on the UI thread only. */
@@ -725,8 +734,10 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
       }
       if (ev.keyCode == KeyEvent.KEYCODE_ENTER || ev.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
         if (scanHeld.isEmpty()) return false
-        val quick = ev.eventTime - scanLastAt <= SCAN_MAX_GAP_MS
-        if (quick && ev.repeatCount == 0 && scanHeld.size >= SCAN_MIN_CHARS) {
+        val gap = ev.eventTime - scanLastAt
+        val fast = scanAllFast && gap <= SCAN_MAX_GAP_MS && scanHeld.size >= SCAN_MIN_CHARS
+        val slow = scanDigits && gap <= SCAN_SLOW_GAP_MS && scanHeld.size >= SCAN_SLOW_MIN_CHARS
+        if ((fast || slow) && ev.repeatCount == 0) {
           val code = StringBuilder()
           for (k in scanHeld) code.append(k.unicodeChar.toChar())
           scanHeld.clear()
@@ -748,12 +759,29 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
         return false
       }
       // Too long after the last held key, or already longer than any barcode: typing, so far.
-      if (scanHeld.isNotEmpty() && (ev.eventTime - scanLastAt > SCAN_MAX_GAP_MS || scanHeld.size >= SCAN_MAX_CHARS)) flushHeld()
+      val digit = ch >= '0'.code && ch <= '9'.code
+      if (scanHeld.isNotEmpty()) {
+        val gap = ev.eventTime - scanLastAt
+        // Digits after digits may come slower (build 101); anything else keeps the strict gap.
+        val limit = if (scanDigits && digit) SCAN_SLOW_GAP_MS else SCAN_MAX_GAP_MS
+        if (gap > limit || scanHeld.size >= SCAN_MAX_CHARS) flushHeld()
+        else if (gap > SCAN_MAX_GAP_MS) scanAllFast = false
+      }
+      if (scanHeld.isEmpty()) {
+        scanDigits = true
+        scanAllFast = true
+      }
+      scanDigits = scanDigits && digit
       scanHeld.add(KeyEvent(ev))
       heldUps.add(ev.keyCode)
       scanLastAt = ev.eventTime
       scanHandler.removeCallbacks(flushLater)
+      // Held keys go on to the box after the gap; for a run of digits, the slower one.
       scanHandler.postDelayed(flushLater, SCAN_MAX_GAP_MS + 10)
+      if (scanDigits) {
+        scanHandler.removeCallbacks(flushLater)
+        scanHandler.postDelayed(flushLater, SCAN_SLOW_GAP_MS + 10)
+      }
       return true
     }
 
