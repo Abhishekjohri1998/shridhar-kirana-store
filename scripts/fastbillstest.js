@@ -482,8 +482,28 @@ function calcBilling() {
     const shop = rd(app + '/src/lib/useShop.tsx').replace(/\r\n/g, '\n');
     check(app + ': a keypad line goes above the blank line at the foot', shop.includes('return last && !lineHasSomething(last) ? [...prev.slice(0, -1), line, last] : [...prev, line];'));
   }
-  check('tablet: the keypad under the bill, switched on beside Writing/Typing', rd('mobile/src/screens/BillScreen.tsx').includes('<CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />'));
-  check('web: the same', rd('client/src/pages/BillPage.tsx').includes('<CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />'));
+  const padProps = 'terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}';
+  const padPrint = 'onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}';
+  for (const [app, file] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
+    const src = rd(file);
+    check(app + ': the keypad under the bill, switched on beside Writing/Typing', src.includes(padProps) && src.includes(padPrint));
+    check(app + ': its print key prints after the render that has the item it just added',
+      src.includes('if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;\n    void onPrint();'));
+  }
+  // Build 103: the shop's drawing. AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . beside a tall +.
+  const tab = rd('mobile/src/components/CalcPad.tsx');
+  check('tablet keypad: laid out as the shop drew it',
+    tab.includes("['AC', 'C', '÷', PRINT],\n    ['7', '8', '9', '−'],\n    ['4', '5', '6', '×'],")
+    && tab.includes("['1', '2', '3'],\n    ['0', '=', '.'],") && tab.includes("{key('+', true)}"));
+  const web = rd('client/src/components/CalcPad.tsx');
+  check('web keypad: the same, with + two rows tall',
+    web.includes("'AC', 'C', '÷', PRINT,\n    '7', '8', '9', '−',\n    '4', '5', '6', '×',\n    '1', '2', '3', '+',\n    '0', '=', '.',")
+    && rd('client/src/styles.css').includes('.calc-pad-key.tall { grid-row: span 2;'));
+  for (const [app, src] of [['tablet', tab], ['web', web]]) {
+    check(app + ': 🖨 puts what is typed on the bill first, and prints only if it was a price',
+      src.includes('if (k === PRINT) {\n      if (printing) return;\n      if (commit()) onPrint();'));
+    check(app + ': no % or 00 keys any more', !/'%', '÷'|'00'/.test(src));
+  }
 }
 
 function paymentSlips() {

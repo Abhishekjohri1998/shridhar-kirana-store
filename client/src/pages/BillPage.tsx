@@ -688,6 +688,18 @@ export function BillPage() {
   };
 
   /*
+   * The keypad's 🖨 (build 103): Print, once the item it has just put on the bill is in the cart.
+   * Asked for here and done after the next render, which is the one that has that line.
+   */
+  const [calcPrintAsk, setCalcPrintAsk] = useState(0);
+  useEffect(() => {
+    if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;
+    void onPrint();
+    // Only the ask starts it; everything else is read as it stands on that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calcPrintAsk]);
+
+  /*
    * Keyboard shortcuts (the list is shared/src/shortcuts.ts). One handler for the page; a box's
    * own handler (Enter, the suggestion list's arrows) runs first and wins by preventDefault.
    * F1 is the tablet's Billing/Stock switch: the web app has no stock screen, so it does nothing
@@ -1324,7 +1336,10 @@ export function BillPage() {
         </div>
       </div>
 
-      {calcOn ? <CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} /> : null}
+      {calcOn ? <CalcPad
+        terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}
+        onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
+      /> : null}
 
       <div className="cart">
         <div className="cart-head">

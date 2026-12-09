@@ -906,6 +906,18 @@ export function BillScreen() {
   };
 
   /*
+   * The keypad's 🖨 (build 103): Print, once the item it has just put on the bill is in the cart.
+   * Asked for here and done after the next render, which is the one that has that line.
+   */
+  const [calcPrintAsk, setCalcPrintAsk] = useState(0);
+  useEffect(() => {
+    if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;
+    void onPrint();
+    // Only the ask starts it; everything else is read as it stands on that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calcPrintAsk]);
+
+  /*
    * A hardware keyboard's shortcuts (build 63; the list is shared/src/shortcuts.ts). The native
    * side sends them only while this screen is showing. F1 and Alt+H are the shell's.
    */
@@ -1643,7 +1655,10 @@ export function BillScreen() {
         </View>
 
       {calcOn && view === 'items' ? (
-        <CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />
+        <CalcPad
+          terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}
+          onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
+        />
       ) : null}
       <View style={styles.foot}>
         {view === 'items' ? (

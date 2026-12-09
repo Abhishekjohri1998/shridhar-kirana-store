@@ -89,6 +89,9 @@ Payment slips: Customers -> a payment (or straight after Receive payment) prints
 (`buildPaymentReceipt`, `paymentAsText` in shared; `printPayment`/`sharePayment`/`whatsappPayment` in
 both `usePrint`), the existing row kinds only, with the customer's balance as it is now.
 
+**Build 103:** the keypad as the shop drew it: AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . beside a
+tall +. 🖨 adds what is typed, then asks for Print (`calcPrintAsk`), done after the render that has the line.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

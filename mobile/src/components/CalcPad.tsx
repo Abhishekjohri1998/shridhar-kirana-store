@@ -3,13 +3,19 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { calcShown, calcTerm, money, type MsgKey } from '@shridhar/shared';
 import { C, R } from '../theme';
 
+/** The print key's name among the keys; drawn as 🖨 with "Print" under it. */
+const PRINT = 'print';
+
 /**
  * Calculator billing (build 102): the shop's old "Sales" app, on the bill screen. A price, then +,
  * puts one item on the bill; 2×3 is 2 each, 3 of them. The big number is the bill so far, with
  * what is being typed. C takes back a digit, or on an empty box brings back the last item to change.
+ *
+ * Laid out as the shop drew it (build 103): AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . with a
+ * tall + beside the last two rows. 🖨 puts what is typed on the bill, then saves and prints it.
  */
 export function CalcPad({
-  terms, total, onAdd, onUndo, t,
+  terms, total, onAdd, onUndo, onPrint, printing, t,
 }: {
   /** The items this keypad put on the bill, as typed. */
   terms: string[];
@@ -18,6 +24,10 @@ export function CalcPad({
   onAdd: (term: string) => boolean;
   /** Takes the last item back off the bill and hands back its term, or null. */
   onUndo: () => string | null;
+  /** Saves and prints the bill, once the item just added is on it. */
+  onPrint: () => void;
+  /** A bill is being saved or printed: the print key waits. */
+  printing: boolean;
   t: (key: MsgKey, vars?: Record<string, string | number>) => string;
 }) {
   const [entry, setEntryState] = useState('');
@@ -32,19 +42,26 @@ export function CalcPad({
   const now = calcTerm(entry);
   const shownTotal = total + (now ? now.rate * now.qty : 0);
 
-  const commit = () => {
+  /** What is typed, onto the bill. False when it is not a price (and it stays in the box). */
+  const commit = (): boolean => {
     const now = latest.current;
-    if (!now.trim()) return;
+    if (!now.trim()) return true;
     if (onAdd(now)) {
       setEntry('');
       setBad(false);
-    } else {
-      setBad(true);
+      return true;
     }
+    setBad(true);
+    return false;
   };
   const press = (k: string) => {
     setBad(false);
     if (k === '+' || k === '=') { commit(); return; }
+    if (k === PRINT) {
+      if (printing) return;
+      if (commit()) onPrint();
+      return;
+    }
     if (k === 'AC') { setEntry(''); return; }
     if (k === 'C') {
       if (latest.current) { setEntry((e) => e.slice(0, -1)); return; }
@@ -62,13 +79,42 @@ export function CalcPad({
     });
   };
 
-  const rows: string[][] = [
-    ['AC', 'C', '%', '÷'],
-    ['7', '8', '9', '×'],
-    ['4', '5', '6', '−'],
-    ['1', '2', '3', '+'],
-    ['0', '00', '.', '='],
+  const top: string[][] = [
+    ['AC', 'C', '÷', PRINT],
+    ['7', '8', '9', '−'],
+    ['4', '5', '6', '×'],
   ];
+  const bottom: string[][] = [
+    ['1', '2', '3'],
+    ['0', '=', '.'],
+  ];
+  const key = (k: string, tall = false) => (
+    <Pressable
+      key={k}
+      onPress={() => press(k)}
+      disabled={k === PRINT && printing}
+      style={({ pressed }) => [
+        styles.key,
+        (k === 'AC' || k === 'C') && styles.keyClear,
+        ['÷', '×', '−'].includes(k) && styles.keyOp,
+        (k === '+' || k === '=') && styles.keyAdd,
+        k === PRINT && styles.keyPrint,
+        tall && styles.keyTall,
+        (pressed || (k === PRINT && printing)) && styles.keyDown,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={k === PRINT ? t('calc.print') : k}
+    >
+      {k === PRINT ? (
+        <>
+          <Text style={styles.printIcon}>{printing ? '…' : '🖨'}</Text>
+          <Text style={styles.printText}>{t('calc.print')}</Text>
+        </>
+      ) : (
+        <Text style={[styles.keyText, (k === '+' || k === '=') && styles.keyAddText]}>{k}</Text>
+      )}
+    </Pressable>
+  );
   return (
     <View style={styles.pad} accessibilityLabel={t('calc.bill')}>
       <View style={[styles.screen, bad && styles.screenBad]}>
@@ -76,27 +122,18 @@ export function CalcPad({
         <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit>{money(shownTotal)}</Text>
         {bad ? <Text style={styles.badText}>{t('calc.bad')}</Text> : null}
       </View>
-      {rows.map((row, r) => (
-        <View key={r} style={styles.row}>
-          {row.map((k) => (
-            <Pressable
-              key={k}
-              onPress={() => press(k)}
-              style={({ pressed }) => [
-                styles.key,
-                (k === 'AC' || k === 'C') && styles.keyClear,
-                ['%', '÷', '×', '−'].includes(k) && styles.keyOp,
-                (k === '+' || k === '=') && styles.keyAdd,
-                pressed && styles.keyDown,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={k}
-            >
-              <Text style={[styles.keyText, (k === '+' || k === '=') && styles.keyAddText]}>{k}</Text>
-            </Pressable>
+      {top.map((row, r) => (
+        <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
+      ))}
+      {/* The last two rows, with + standing the height of both beside them. */}
+      <View style={styles.row}>
+        <View style={styles.bottomLeft}>
+          {bottom.map((row, r) => (
+            <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
           ))}
         </View>
-      ))}
+        {key('+', true)}
+      </View>
     </View>
   );
 }
@@ -109,13 +146,18 @@ const styles = StyleSheet.create({
   total: { color: C.ink, fontSize: 40, fontWeight: '800', textAlign: 'right' },
   badText: { color: C.danger, fontWeight: '700', textAlign: 'right' },
   row: { flexDirection: 'row', gap: 6 },
+  bottomLeft: { flex: 3, gap: 6 },
   key: {
     flex: 1, minHeight: 54, borderRadius: R.sm, backgroundColor: C.ink, alignItems: 'center', justifyContent: 'center',
   },
   keyClear: { backgroundColor: '#b86b7a' },
   keyOp: { backgroundColor: '#2b2b2b' },
   keyAdd: { backgroundColor: C.accent },
+  keyPrint: { backgroundColor: '#2f5f8a' },
+  keyTall: { alignSelf: 'stretch' },
   keyDown: { opacity: 0.7 },
   keyText: { color: '#fff', fontSize: 26, fontWeight: '700' },
   keyAddText: { fontSize: 30 },
+  printIcon: { color: '#fff', fontSize: 22, lineHeight: 26 },
+  printText: { color: '#fff', fontSize: 13, fontWeight: '700' },
 });

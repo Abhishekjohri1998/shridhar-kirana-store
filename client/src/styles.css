@@ -1954,6 +1954,12 @@ select.input {
 .calc-pad-key.op { background: #3a3733; }
 .calc-pad-key.add { background: var(--brand-600); }
 .calc-pad-key:active { opacity: 0.7; }
+/* As the shop drew it (build 103): + stands two rows tall; 🖨 prints the bill. */
+.calc-pad-key.tall { grid-row: span 2; font-size: 1.9rem; }
+.calc-pad-key.print { background: #2f5f8a; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.calc-pad-print-icon { font-size: 1.3rem; }
+.calc-pad-print-text { font-size: 0.8rem; }
+.calc-pad-key:disabled { opacity: 0.6; cursor: default; }
 /* No price on a line that has something on it yet (build 101). */
 .slip-price.price-missing { background: #fdeceb; border-color: #e9a8a0; }
 .cost-note { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--ink-500); }
