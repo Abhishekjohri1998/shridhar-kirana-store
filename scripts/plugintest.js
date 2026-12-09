@@ -122,6 +122,7 @@ check('JS can say the list is open', mod.includes('@ReactMethod fun setSuggestOp
 check('refreshHandwriting is a ReactMethod (build 79)', mod.includes('@ReactMethod fun refreshHandwriting()'));
 check('refresh restarts the IME (build 81)', mod.includes('imm?.restartInput(web)') && mod.includes('web.clearFocus()') && mod.includes('web.postOnAnimation {'));
 check('stylus hover-enter or down over a WebView kicks it, only the old way (build 100)', mod.includes('if (webPen && tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN))') && mod.includes('instance?.penOverWeb(ev.rawX, ev.rawY)'));
+check('build 102: the tablet says when the pen last touched or hovered', mod.includes('@ReactMethod fun msSinceStylus(promise: Promise)') && mod.includes('lastStylusAt = android.os.SystemClock.uptimeMillis()'));
 check('build 100: the shop can switch the old way on', mod.includes('@ReactMethod fun setWebHandwriting(on: Boolean) { webPen = on }') && mod.includes('@Volatile @JvmStatic var webPen = false'));
 check('build 99: only the page under the pen, and only when it lacks the focus', mod.includes('val web = pageAt(root, x, y) ?: return') && mod.includes('if (web.hasFocus()) return'));
 check('build 99: the 1x1 receipt renderer is never a page, nor takes the focus', mod.includes('if (!v.isShown || v.width < MIN_PAGE_PX || v.height < MIN_PAGE_PX) return false')

@@ -41,6 +41,10 @@ export type ReceiptLabels = {
   rate: string;
   amount: string;
   page: string;
+  /** A payment slip (build 102): its heading, the money brought in, and what is left after. */
+  payTitle: string;
+  received: string;
+  balanceNow: string;
 };
 
 export const EN_RECEIPT_LABELS: ReceiptLabels = {
@@ -65,4 +69,7 @@ export const EN_RECEIPT_LABELS: ReceiptLabels = {
   rate: 'Rate',
   amount: 'Amount',
   page: 'Page',
+  payTitle: 'PAYMENT RECEIPT',
+  received: 'Received',
+  balanceNow: 'Balance now',
 };

@@ -80,6 +80,15 @@ what is written there goes into the page's box, Done leaves the box. A slower sc
 (`scanInBox`, `scanFromBox`). Old balances are payments of minus that much (`Payment.kind 'oldBalance'`,
 `POST /customers/:id/old-balance`, `oldBalanceOf`). Stock sends each unit's cost; it shows under the line.
 
+**Build 102:** the writing strip shows for any box in use in the stock page; it takes the cursor when the
+tablet itself saw the S Pen within 3 s (`msSinceStylus`), since the page's pointer events never said "pen"
+on the shop's tablet. The cost under a line is for its quantity (10 kg at 40.40 = 404); not in suggestions.
+Calculator billing: a keypad (`CalcPad` in both apps, `shared/src/calcBill.ts`) where each + puts one
+item on the bill (`addCalcLine`, above the blank foot line); `2x3` is 2 each, 3 of them.
+Payment slips: Customers -> a payment (or straight after Receive payment) prints or shares a slip
+(`buildPaymentReceipt`, `paymentAsText` in shared; `printPayment`/`sharePayment`/`whatsappPayment` in
+both `usePrint`), the existing row kinds only, with the customer's balance as it is now.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

@@ -90,6 +90,9 @@
  * 17. Build 101: a slower scanner (digits up to SCAN_SLOW_GAP_MS apart, at least
  *     SCAN_SLOW_MIN_CHARS of them, Enter as quickly) is a scan too; its code used to land in the
  *     price box as typing. Letters keep the strict gap.
+ * 18. Build 102: when the S Pen last touched or hovered over the glass (msSinceStylus). The stock
+ *     page's own pointer events did not say "pen" on the shop's tablet, so the writing strip never
+ *     opened; the app's own reading of the pen decides now.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -321,6 +324,12 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
    * (false, the default). See the plugin's header, item 16.
    */
   @ReactMethod fun setWebHandwriting(on: Boolean) { webPen = on }
+
+  /** Build 102: milliseconds since the S Pen last touched or hovered over the glass; -1 if never. */
+  @ReactMethod fun msSinceStylus(promise: Promise) {
+    val at = lastStylusAt
+    promise.resolve(if (at == 0L) -1.0 else (android.os.SystemClock.uptimeMillis() - at).toDouble())
+  }
 
   /** JavaScript says the bill screen is showing, so a scanner's burst is read as a scan (build 87). */
   @ReactMethod fun setScanCatch(on: Boolean) {
@@ -584,6 +593,8 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     const val KICK_GAP_MS = 2000L
     /** Build 100: force Android's handwriting on WebViews (the old way), only when the shop asks. */
     @Volatile @JvmStatic var webPen = false
+    /** Build 102: when the S Pen last touched or hovered (uptime ms), for msSinceStylus. */
+    @Volatile private var lastStylusAt = 0L
     /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
     const val MIN_PAGE_PX = 48
     private var lastKick = 0L
@@ -852,6 +863,9 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
       if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) return
       // Build 81: pen hover-enter or pen down over a WebView restarts its IME (throttled).
       val act = ev.actionMasked
+      if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_MOVE) {
+        lastStylusAt = android.os.SystemClock.uptimeMillis()
+      }
       if (webPen && tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN)) {
         try { instance?.penOverWeb(ev.rawX, ev.rawY) } catch (e: Throwable) { }
       }

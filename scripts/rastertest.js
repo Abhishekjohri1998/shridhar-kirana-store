@@ -374,6 +374,33 @@ for (const [label, theBill, settingsPatch] of CASES) {
 
 }
 
+console.log('');
+console.log('Payment slips (build 102), same dots');
+
+for (const [label, slip, patch] of [
+  ['a payment slip', {
+    amount: 500, at: '2026-12-09T10:30:00.000Z', note: 'Cash', customer: { name: 'Ramesh', phone: '9886012345' }, balance: 1200,
+  }, { paper: '58mm' }],
+  ['a payment slip in Kannada on 80mm, money held for them', {
+    amount: 2000, at: '2026-12-09T10:30:00.000Z', note: 'ಫೋನ್‌ಪೇ', customer: { name: 'Ramesh', nameKn: 'ರಮೇಶ್', phone: '9886012345' }, balance: -150,
+  }, { paper: '80mm', language: 'kn' }],
+]) {
+  const settings = {
+    shopName: 'Shridhar Kirani Stores', footer: 'Thank you, Visit again!', paper: '58mm', language: 'en',
+    showRate: false, inactiveAfterDays: 30, ...patch,
+  };
+  const doc = shared.buildPaymentReceipt(slip, settings, shared.receiptLabelsFor(settings.language));
+  const web = webRasterize(doc);
+  const phone = phoneRasterize(doc);
+  const sameSize = web.width === phone.width && web.height === phone.height;
+  check(label + ': same size', sameSize, web.width + 'x' + web.height + ' vs ' + phone.width + 'x' + phone.height);
+  if (!sameSize) continue;
+  check(label + ': same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
+  let black = 0;
+  for (const byte of Buffer.from(web.bits)) for (let bit = 0; bit < 8; bit++) if (byte & (1 << bit)) black++;
+  check(label + ': actually drew something', black > 200, black + ' black dots');
+}
+
 /*
  * Where the ink actually lands.
  *

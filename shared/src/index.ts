@@ -17,6 +17,7 @@ export * from './hash';
 export * from './when';
 export * from './stock';
 export * from './priceQty';
+export * from './calcBill';
 export * from './lastPrice';
 export * from './link';
 export * from './shortcuts';

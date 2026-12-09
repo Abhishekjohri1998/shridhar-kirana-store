@@ -2,8 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
-  billPdfName, billPdfPages, buildReceipt, pdfFromJpegs, receiptAsText, money, pickLang, printSpeedOf, whatsappNumber,
-  type Bill, type Settings,
+  billPdfName, billPdfPages, buildPaymentReceipt, buildReceipt, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
+  printSpeedOf, whatsappNumber,
+  type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
 import { api } from './api';
 import { base64ToBytes, bytesToBase64 } from './base64';
@@ -38,6 +39,12 @@ type PrintApi = {
    * Falls back to the share sheet when WhatsApp is not installed or the build lacks the module.
    */
   whatsappBill: (bill: Bill, settings: Settings) => Promise<void>;
+  /** A payment slip (build 102) on the receipt printer. */
+  printPayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
+  /** The payment slip's picture, to whatever the phone can share with. */
+  sharePayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
+  /** The payment slip's picture into the customer's WhatsApp chat; the share sheet without WhatsApp. */
+  whatsappPayment: (slip: PaymentSlip, settings: Settings, number: string) => Promise<void>;
   /** Whether the chosen printer is connected, checked every little while. */
   printerState: PrinterState;
   /** The chip's tap: connect now (or check again). */
@@ -112,13 +119,13 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     await saveSelectedPrinter(next);
   }, []);
 
-  const printBill = useCallback(
-    async (bill: Bill, settings: Settings) => {
+  /** Any slip -- a bill, a quotation, a payment -- on the chosen printer. */
+  const printDoc = useCallback(
+    async (doc: ReceiptDoc, settings: Settings) => {
       if (!printer) throw new PrinterError(shop.t('set.printerNone'));
       if (busy) throw new PrinterError(shop.t('bill.printing'));
       setBusy(true);
       try {
-        const doc = buildReceipt(bill, settings, shop.receiptLabels);
         const speed = printSpeedOf(settings);
         // A typed English bill goes out as the printer's own text: no image, prints at once.
         // Handwriting or Kannada anywhere needs the picture.
@@ -135,6 +142,27 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     },
     [busy, printer, shop],
   );
+
+  const printBill = useCallback(
+    (bill: Bill, settings: Settings) => printDoc(buildReceipt(bill, settings, shop.receiptLabels), settings),
+    [printDoc, shop],
+  );
+
+  const printPayment = useCallback(
+    (slip: PaymentSlip, settings: Settings) => printDoc(buildPaymentReceipt(slip, settings, shop.receiptLabels), settings),
+    [printDoc, shop],
+  );
+
+  /** The payment slip as a picture in the cache: it is one short slip, so no PDF is needed. */
+  const writeSlipPicture = useCallback(async (slip: PaymentSlip, settings: Settings): Promise<string> => {
+    const picture = await raster.current?.imageOf(buildPaymentReceipt(slip, settings, shop.receiptLabels));
+    if (!picture) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
+    const file = FileSystem.cacheDirectory + paymentSlipName(slip);
+    await FileSystem.writeAsStringAsync(file, picture.image.replace(/^data:image\/png;base64,/, ''), {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return file;
+  }, [shop]);
 
   /**
    * The bill as an A4 PDF in the cache, ready to share: billPdfPages drawn in the receipt
@@ -244,6 +272,48 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     [busy, shop, writePdf],
   );
 
+  const sharePayment = useCallback(
+    async (slip: PaymentSlip, settings: Settings) => {
+      if (busy) throw new PrinterError(shop.t('bill.printing'));
+      setBusy(true);
+      try {
+        if (!(await Sharing.isAvailableAsync())) throw new PrinterError(shop.t('hist.cannotShare'));
+        const file = await writeSlipPicture(slip, settings);
+        await Sharing.shareAsync(file, { mimeType: 'image/png', dialogTitle: shop.t('pay.slip'), UTI: 'public.png' });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, shop, writeSlipPicture],
+  );
+
+  const whatsappPayment = useCallback(
+    async (slip: PaymentSlip, settings: Settings, number: string) => {
+      if (busy) throw new PrinterError(shop.t('bill.printing'));
+      setBusy(true);
+      try {
+        const file = await writeSlipPicture(slip, settings);
+        const text = pickLang(settings.shopName, settings.shopNameKn, shop.lang) + ' · ' + shop.t('pay.slip') + ' · '
+          + money(slip.amount);
+        try {
+          await shareToWhatsApp(number, file, text);
+          return;
+        } catch {
+          // No WhatsApp, or a build without the module: the ordinary share sheet below.
+        }
+        if (!(await Sharing.isAvailableAsync())) throw new PrinterError(shop.t('wa.failed'));
+        await Sharing.shareAsync(file, {
+          mimeType: 'image/png',
+          dialogTitle: number ? shop.t('wa.send') : shop.t('wa.noNumber'),
+          UTI: 'public.png',
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, shop, writeSlipPicture],
+  );
+
   const value = useMemo<PrintApi>(
     () => ({
       available: isPrintingAvailable(),
@@ -254,11 +324,15 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       printBill,
       shareBill,
       whatsappBill,
+      printPayment,
+      sharePayment,
+      whatsappPayment,
       printerState,
       connectNow,
       printLabels,
     }),
-    [busy, printer, choosePrinter, printBill, shareBill, whatsappBill, printerState, connectNow, printLabels],
+    [busy, printer, choosePrinter, printBill, shareBill, whatsappBill, printPayment, sharePayment, whatsappPayment,
+      printerState, connectNow, printLabels],
   );
 
   return (

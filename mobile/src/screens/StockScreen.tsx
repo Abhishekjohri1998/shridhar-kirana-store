@@ -8,7 +8,7 @@ import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { markStockSignOut, stockSignOutPending } from '../lib/api';
-import { refreshHandwriting } from '../lib/native';
+import { msSinceStylus, refreshHandwriting } from '../lib/native';
 import { onWebPenChange } from '../lib/webPen';
 import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
@@ -228,13 +228,17 @@ const PEN_FIELDS = `
     return String(l).replace(/\\s+/g, ' ').trim().slice(0, 60);
   }
   function idOf(el) { if (!el.dataset.appField) el.dataset.appField = String(++seq); return el.dataset.appField; }
-  document.addEventListener('pointerdown', function (e) { if (e.pointerType === 'pen') lastPen = Date.now(); }, true);
+  function penNear(e) { if (e.pointerType === 'pen') lastPen = Date.now(); }
+  document.addEventListener('pointerdown', penNear, true);
+  document.addEventListener('pointerover', penNear, true);
+  // Every box that takes text says so (build 102), with whether the page itself saw a pen: on the
+  // shop's tablet it never did, so the app decides with its own reading of the pen.
   document.addEventListener('focusin', function (e) {
     var el = e.target;
-    if (!writable(el) || Date.now() - lastPen > 2500) return;
+    if (!writable(el)) return;
     cur = el;
     var mode = el.getAttribute('inputmode') || '';
-    post({ type: 'pen-field', id: idOf(el), value: el.value || '', label: label(el),
+    post({ type: 'pen-field', id: idOf(el), value: el.value || '', label: label(el), pen: Date.now() - lastPen < 2500,
       numeric: el.type === 'number' || mode === 'decimal' || mode === 'numeric', multiline: el.tagName === 'TEXTAREA' });
   }, true);
   document.addEventListener('input', function (e) {
@@ -314,7 +318,8 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   const [firstLoad, setFirstLoad] = useState<{ hash: string; forget: boolean; needPhone: boolean } | null>(null);
   const firstDone = useRef(false);
   /** The stock page's box the pen tapped, mirrored in the app's own writing strip (build 101). */
-  const [penField, setPenField] = useState<{ id: string; value: string; label: string; numeric: boolean; multiline: boolean } | null>(null);
+  /** `pen`: the box was tapped with the S Pen, so the strip takes the cursor at once (build 102). */
+  const [penField, setPenField] = useState<{ id: string; value: string; label: string; numeric: boolean; multiline: boolean; pen: boolean } | null>(null);
   const penFocused = useRef(false);
   const penLeft = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Bumped when Android kills the page to save memory: a fresh one opens in its place (build 97). */
@@ -462,7 +467,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   }, [active, canBack]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
-    let msg: { type?: string; name?: string; mime?: string; data?: string; token?: string; labels?: unknown[]; copies?: number; id?: unknown; value?: unknown; label?: unknown; numeric?: unknown; multiline?: unknown };
+    let msg: { type?: string; name?: string; mime?: string; data?: string; token?: string; labels?: unknown[]; copies?: number; id?: unknown; value?: unknown; label?: unknown; numeric?: unknown; multiline?: unknown; pen?: unknown };
     try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
     // Only the stock site may speak to the app (see originOf).
     const stockOrigin = originOf(urlRef.current ?? '');
@@ -470,8 +475,14 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
     // The pen tapped a box in the page: the writing strip follows it (build 101).
     if (msg.type === 'pen-field' && typeof msg.id === 'string') {
       if (penLeft.current) clearTimeout(penLeft.current);
-      const m = msg as { id: string; value?: string; label?: string; numeric?: boolean; multiline?: boolean };
-      setPenField({ id: m.id, value: String(m.value ?? ''), label: String(m.label ?? ''), numeric: m.numeric === true, multiline: m.multiline === true });
+      const m = msg as { id: string; value?: string; label?: string; numeric?: boolean; multiline?: boolean; pen?: boolean };
+      // A box in the page has the cursor: the strip shows, and takes the cursor itself when the S Pen
+      // tapped the box -- as the page said, or as the tablet itself saw it (build 102).
+      const ms = m.pen === true ? 0 : await msSinceStylus();
+      setPenField({
+        id: m.id, value: String(m.value ?? ''), label: String(m.label ?? ''), numeric: m.numeric === true,
+        multiline: m.multiline === true, pen: ms != null && ms < 3000,
+      });
       return;
     }
     if (msg.type === 'pen-field-value' && typeof msg.id === 'string') {
@@ -678,9 +689,11 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
           <Text style={styles.penLabel} numberOfLines={1}>{'✍ ' + (penField.label || t('stock.penWrite'))}</Text>
           <View style={styles.penRow}>
             <TextInput
+              // A new box is a new strip: the cursor goes into it only when the pen tapped the box.
+              key={penField.id}
               style={styles.penInput}
               value={penField.value}
-              autoFocus
+              autoFocus={penField.pen}
               multiline={penField.multiline}
               keyboardType={penField.numeric ? 'decimal-pad' : 'default'}
               placeholder={t('stock.penWrite')}

@@ -324,6 +324,110 @@ export function quotationAsBill(q: Quotation): Bill {
   };
 }
 
+/** The top of every slip: the shop's name, address, phone and GST number. */
+function shopHeaderRows(settings: Settings, labels: ReceiptLabels, lang: 'en' | 'kn'): Row[] {
+  const rows: Row[] = [
+    { t: 'center', text: pickLang(settings.shopName, settings.shopNameKn, lang), size: 30, bold: true },
+  ];
+  // The address under the name, each line it was written as; the printers wrap a long one.
+  for (const line of shopAddressLines(settings, lang)) rows.push({ t: 'center', text: line, size: 20 });
+  // And the shop's phone, so a customer can ring with the slip in hand.
+  const phone = shopPhoneLine(settings, labels);
+  if (phone) rows.push({ t: 'center', text: phone, size: 20 });
+
+  // Under the shop name, where a customer and an inspector both look for it. Only when the shop
+  // has entered one -- a slip for a shop with no GST number should not carry an empty label.
+  // Both: a number to print, and the shopkeeper wanting it printed. `showGstin` is absent on
+  // settings saved before the switch existed, and undefined there means yes -- a shop that had
+  // entered its number was already printing it.
+  if (settings.gstin && settings.gstin.trim() && settings.showGstin !== false) {
+    rows.push({ t: 'center', text: labels.gstin + ' ' + settings.gstin.trim(), size: 20 });
+  }
+  return rows;
+}
+
+/**
+ * A payment slip (build 102): money a customer brought in with no bill, for the paper or a chat.
+ *
+ * The balance is the book's figure when the slip is made -- for a payment just taken, what is
+ * left after it -- so the slip says "Balance now" and never claims to be the balance on the day
+ * of an older payment.
+ */
+export type PaymentSlip = {
+  amount: number;
+  /** When the money came in (ISO). */
+  at: string;
+  note?: string;
+  customer?: { name: string; nameKn?: string; phone?: string } | null;
+  /** What they owe as the book stands; below zero is money held for them. Left off when unknown. */
+  balance?: number | null;
+};
+
+/**
+ * The payment slip, built from the row kinds a bill already uses (centre, kv, sep, space), so
+ * all four renderers draw it without knowing it is not a bill.
+ */
+export function buildPaymentReceipt(
+  slip: PaymentSlip,
+  settings: Settings,
+  labels: ReceiptLabels = EN_RECEIPT_LABELS,
+): ReceiptDoc {
+  const lang = receiptLangOf(settings);
+  const rows: Row[] = shopHeaderRows(settings, labels, lang);
+  rows.push(
+    { t: 'center', text: labels.payTitle, size: 26, bold: true },
+    { t: 'space', h: 2 },
+    { t: 'center', text: stamp(slip.at), size: 20 },
+  );
+
+  // Who paid, as a bill names them: name and phone on one line, a lone one keeps its label.
+  const c = slip.customer;
+  const name = c ? pickLang(c.name, c.nameKn, lang) : '';
+  const phone = c?.phone ?? '';
+  if (name && phone) rows.push({ t: 'kv', left: name, right: phone, size: 20 });
+  else if (name) rows.push({ t: 'kv', left: labels.name, right: name, size: 20 });
+  else if (phone) rows.push({ t: 'kv', left: labels.phone, right: phone, size: 20 });
+
+  rows.push(
+    { t: 'sep' },
+    { t: 'kv', left: labels.received, right: money(round2(slip.amount)), size: 30, bold: true },
+  );
+  if (slip.balance != null && Number.isFinite(slip.balance)) {
+    const balance = round2(slip.balance);
+    rows.push({
+      t: 'kv',
+      left: balance < 0 ? labels.advance : labels.balanceNow,
+      right: money(Math.abs(balance)),
+      size: 22,
+      bold: true,
+    });
+  }
+  const note = (slip.note ?? '').trim();
+  if (note !== '') {
+    rows.push(
+      { t: 'space', h: 2 },
+      { t: 'center', text: labels.note + ': ' + note, size: 22 },
+    );
+  }
+
+  rows.push(
+    { t: 'sep' },
+    { t: 'space', h: 3 },
+    { t: 'center', text: pickLang(settings.footer, settings.footerKn, lang), size: 22 },
+    { t: 'space', h: 4 },
+  );
+  return { width: paperProfile(settings.paper).dots, rows };
+}
+
+/** The file a shared payment slip is saved as: payment-2026-12-09-500.png. */
+export function paymentSlipName(slip: Pick<PaymentSlip, 'amount' | 'at'>): string {
+  const d = new Date(slip.at);
+  const day = Number.isNaN(d.getTime())
+    ? 'slip'
+    : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return 'payment-' + day + '-' + String(Math.round(slip.amount * 100) / 100).replace('.', '_') + '.png';
+}
+
 export function buildReceipt(
   bill: Bill,
   settings: Settings,
@@ -341,25 +445,8 @@ export function buildReceipt(
   // here, once, so all four renderers and the shared picture agree without knowing about it.
   // Descriptions hidden: each line keeps its number, quantity, unit, rate and amount only.
   const lines = namelessLines(bill, printedLines(bill.lines));
-  const shopName = pickLang(settings.shopName, settings.shopNameKn, lang);
 
-  const rows: Row[] = [
-    { t: 'center', text: shopName, size: 30, bold: true },
-  ];
-  // The address under the name, each line it was written as; the printers wrap a long one.
-  for (const line of shopAddressLines(settings, lang)) rows.push({ t: 'center', text: line, size: 20 });
-  // And the shop's phone, so a customer can ring with the slip in hand.
-  const phone = shopPhoneLine(settings, labels);
-  if (phone) rows.push({ t: 'center', text: phone, size: 20 });
-
-  // Under the shop name, where a customer and an inspector both look for it. Only when the shop
-  // has entered one -- a slip for a shop with no GST number should not carry an empty label.
-  // Both: a number to print, and the shopkeeper wanting it printed. `showGstin` is absent on
-  // settings saved before the switch existed, and undefined there means yes -- a shop that had
-  // entered its number was already printing it.
-  if (settings.gstin && settings.gstin.trim() && settings.showGstin !== false) {
-    rows.push({ t: 'center', text: labels.gstin + ' ' + settings.gstin.trim(), size: 20 });
-  }
+  const rows: Row[] = shopHeaderRows(settings, labels, lang);
   // A quotation says so at the top, before anyone reads a figure on it.
   if (quotation) rows.push({ t: 'center', text: labels.quoteTitle, size: 26, bold: true });
 

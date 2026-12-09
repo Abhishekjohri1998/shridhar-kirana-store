@@ -24,12 +24,14 @@ import {
   type Customer,
   type Payment,
   whatsappNumber, oldBalanceOf,
+  paymentAsText, pickLang, type PaymentSlip,
 } from '@shridhar/shared';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
 import { ScriptField } from '../components/ScriptField';
 import { api } from '../lib/api';
 import { useShop } from '../lib/useShop';
+import { usePrint } from '../lib/usePrint';
 import { Empty } from '../components/Empty';
 import { CustomersIcon } from '../components/Icons';
 
@@ -53,6 +55,9 @@ export function CustomersPage() {
   const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; old?: boolean } | null>(null);
   /** The one bill being looked at, from this customer's list. */
   const [bill, setBill] = useState<Bill | null>(null);
+  /** A payment's slip (build 102): printed or shared, straight after it is taken or from the list. */
+  const [slip, setSlip] = useState<{ payment: Payment; saved: boolean; done: string | null; error: string | null } | null>(null);
+  const printer = usePrint();
   const [draft, setDraft] =
     useState<{
       id?: string; name: string; nameKn: string; phone: string; address: string; notes: string;
@@ -80,10 +85,13 @@ export function CustomersPage() {
     const at = parseLocalInput(pay.when);
     if (!at) { setPay({ ...pay, error: t('pay.badWhen') }); return; }
     try {
+      let taken: Payment | null = null;
       if (pay.old) await api.addOldBalance(open.customer.id, { amount, at, note: pay.note.trim() });
-      else await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() });
+      else taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
+      // Money taken: its slip, ready to print or share for the customer standing there.
+      if (taken) setSlip({ payment: taken, saved: true, done: null, error: null });
       await load();
     } catch (e) {
       setPay({ ...pay, error: e instanceof Error ? e.message : String(e) });
@@ -100,6 +108,37 @@ export function CustomersPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  // Another customer (or none): the slip on show belonged to the last one.
+  useEffect(() => { setSlip(null); }, [open?.customer.id]);
+
+  /** A payment's slip, with the open customer's balance as the book has it now. */
+  const slipOf = (p: Payment): PaymentSlip => ({
+    amount: p.amount,
+    at: p.at,
+    note: p.note,
+    customer: open ? { name: open.customer.name, nameKn: open.customer.nameKn, phone: open.customer.phone } : null,
+    balance: open ? open.customer.balance : null,
+  });
+  const slipDo = async (job: () => Promise<void>, failed: string, done?: string) => {
+    setSlip((s) => (s ? { ...s, done: null, error: null } : s));
+    try {
+      await job();
+      if (done) setSlip((s) => (s ? { ...s, done } : s));
+    } catch (e) {
+      setSlip((s) => (s ? { ...s, error: failed + ': ' + (e instanceof Error ? e.message : String(e)) } : s));
+    }
+  };
+  const printSlip = (p: Payment) =>
+    void slipDo(() => printer.printPayment(slipOf(p), shop.settings), t('hist.couldNotPrint'), t('pay.printed'));
+  const shareSlip = (p: Payment) =>
+    void slipDo(() => printer.sharePayment(slipOf(p), shop.settings), t('pay.couldNotShare'));
+  /* WhatsApp from the website: wa.me with the slip as text, in the customer's chat. */
+  const whatsappSlip = (p: Payment) => {
+    if (!open) return;
+    const text = paymentAsText(slipOf(p), pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang), shop.receiptLabels);
+    window.open('https://wa.me/' + whatsappNumber(open.customer) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
   };
 
   const load = async () => {
@@ -543,6 +582,37 @@ export function CustomersPage() {
             <p className="muted small"><strong>{t('cust.whatsapp')}:</strong> {open.customer.whatsapp}</p>
           ) : null}
 
+          {slip ? (
+            <div className="card pay-slip" style={{ padding: 12, marginBottom: 12 }}>
+              <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{t('pay.slip')}</p>
+              {slip.saved ? <p className="notice">{t('pay.slipSaved', { amount: money(slip.payment.amount) })}</p> : null}
+              {slip.error ? <p className="error">{slip.error}</p> : null}
+              {slip.done ? <p className="muted small">{slip.done}</p> : null}
+              <p style={{ margin: '4px 0', fontSize: 22, fontWeight: 700 }}>{money(slip.payment.amount)}</p>
+              <p className="muted small" style={{ marginTop: 0 }}>
+                {stamp(slip.payment.at)}{slip.payment.note ? ' · ' + slip.payment.note : ''}
+              </p>
+              <p className="muted small">
+                {open.customer.balance < 0
+                  ? t('pay.advanceNow', { amount: money(-open.customer.balance) })
+                  : t('pay.balanceNow', { amount: money(open.customer.balance) })}
+              </p>
+              <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 0 }}>
+                <button className="btn" disabled={printer.busy} onClick={() => printSlip(slip.payment)}>
+                  {printer.busy ? t('hist.printing') : t('pay.print')}
+                </button>
+                <button className="btn plain" disabled={printer.busy} onClick={() => shareSlip(slip.payment)}>
+                  {t('hist.share')}
+                </button>
+                <button className="btn plain" onClick={() => whatsappSlip(slip.payment)}>{t('wa.send')}</button>
+                <button className="btn plain" onClick={() => { const p = slip.payment; setSlip(null); void cancelPayment(p); }}>
+                  {t('pay.cancel')}
+                </button>
+                <button className="btn plain" onClick={() => setSlip(null)}>{t('common.close')}</button>
+              </p>
+            </div>
+          ) : null}
+
           {pay ? (
             <div className="card" style={{ padding: 12, marginBottom: 12 }}>
               {pay.old ? <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{t('pay.oldTitle')}</p> : null}
@@ -580,8 +650,12 @@ export function CustomersPage() {
           {(open.payments ?? []).length > 0 ? (
             <div className="list" style={{ marginBottom: 12 }}>
               {(open.payments ?? []).map((p) => (
-                <button key={p.id} className="list-row" onClick={() => void cancelPayment(p)}
-                  title={p.cancelled ? '' : t('pay.cancel')}>
+                /* A payment opens its slip (print, share, cancel); an old balance asks to remove it. */
+                <button key={p.id} className="list-row"
+                  onClick={() => (p.kind === 'oldBalance' || p.cancelled
+                    ? void cancelPayment(p)
+                    : setSlip({ payment: p, saved: false, done: null, error: null }))}
+                  title={p.cancelled ? '' : p.kind === 'oldBalance' ? t('pay.cancel') : t('pay.slip')}>
                   <span className="grow">
                     <span style={{ display: 'block' }}>{p.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</span>
                     <span className="muted small">

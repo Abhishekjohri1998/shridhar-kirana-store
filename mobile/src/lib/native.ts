@@ -21,6 +21,8 @@ type ShridharNative = {
   refreshHandwriting?: () => void;
   /** Absent in builds before 87. */
   setScanCatch?: (on: boolean) => void;
+  /** Absent in builds before 102. */
+  msSinceStylus?: () => Promise<number>;
   /** Absent in builds before 97. */
   printWrite?: (address: string, base64: string, timeoutMs: number) => Promise<boolean>;
 };
@@ -157,6 +159,19 @@ export function onHardwareScan(fn: (code: string) => void): () => void {
  */
 export function setScanCatch(on: boolean): void {
   try { mod?.setScanCatch?.(on); } catch { /* an older build */ }
+}
+
+/**
+ * Build 102: milliseconds since the S Pen last touched or hovered over the glass, read natively;
+ * null when it never has, or on an older build.
+ */
+export async function msSinceStylus(): Promise<number | null> {
+  try {
+    const ms = await mod?.msSinceStylus?.();
+    return typeof ms === 'number' && ms >= 0 ? ms : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether this build reads a barcode scanner (87 on). */

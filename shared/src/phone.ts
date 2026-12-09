@@ -50,6 +50,32 @@ export function whatsappNumber(c: { phone?: string; phones?: string[]; whatsapp?
 }
 
 /**
+ * A payment slip as plain text, for a wa.me link from the website (the tablet sends the picture).
+ * The same lines as the paper: heading and time, who, what came in, what is left, the remarks.
+ */
+export function paymentAsText(
+  slip: {
+    amount: number; at: string; note?: string;
+    customer?: { name: string; nameKn?: string } | null;
+    balance?: number | null;
+  },
+  shopName: string,
+  labels: { payTitle: string; received: string; balanceNow: string; advance: string; note: string },
+): string {
+  const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
+  const out = [shopName, labels.payTitle + ' · ' + new Date(slip.at).toLocaleString('en-IN'), ''];
+  const name = slip.customer ? (slip.customer.name || slip.customer.nameKn || '').trim() : '';
+  if (name) out.push(name);
+  out.push(labels.received + ': ' + rupees(slip.amount));
+  if (slip.balance != null && Number.isFinite(slip.balance)) {
+    out.push((slip.balance < 0 ? labels.advance : labels.balanceNow) + ': ' + rupees(Math.abs(slip.balance)));
+  }
+  const note = (slip.note ?? '').trim();
+  if (note) out.push(labels.note + ': ' + note);
+  return out.join('\n');
+}
+
+/**
  * A bill as plain text, for a wa.me link from the website (the tablet sends the picture).
  * Handwritten lines have no typed name and read as a dash.
  */

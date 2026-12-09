@@ -1939,6 +1939,21 @@ select.input {
 .calc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .calc-keys .pay-all { align-self: stretch; }
 
+/* Calculator billing (build 102). */
+.calc-bill-toggle.on { background: var(--brand-700); color: #fff; }
+.calc-pad { max-width: 520px; margin: 10px auto; padding: 10px; background: var(--paper-1); border: 1px solid var(--line); border-radius: var(--r-md); outline: none; }
+.calc-pad:focus { border-color: var(--brand-500); }
+.calc-pad-screen { background: var(--paper-0); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 12px; text-align: right; margin-bottom: 8px; }
+.calc-pad-screen.bad { background: #fdeceb; border-color: #e9a8a0; }
+.calc-pad-sum { color: var(--ink-500); font-size: 1rem; overflow-wrap: anywhere; min-height: 1.3em; }
+.calc-pad-total { color: var(--ink-900); font-size: 2.4rem; font-weight: 800; }
+.calc-pad-bad { color: var(--danger-600); font-weight: 700; }
+.calc-pad-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.calc-pad-key { min-height: 52px; border: 0; border-radius: var(--r-sm); background: #1d1b18; color: #fff; font-size: 1.5rem; font-weight: 700; cursor: pointer; }
+.calc-pad-key.clear { background: #b86b7a; }
+.calc-pad-key.op { background: #3a3733; }
+.calc-pad-key.add { background: var(--brand-600); }
+.calc-pad-key:active { opacity: 0.7; }
 /* No price on a line that has something on it yet (build 101). */
 .slip-price.price-missing { background: #fdeceb; border-color: #e9a8a0; }
 .cost-note { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--ink-500); }

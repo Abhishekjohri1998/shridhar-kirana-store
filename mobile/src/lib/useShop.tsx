@@ -171,6 +171,8 @@ type Shop = {
 
   addItemToCart: (item: Item, qty?: number) => void;
   addLooseLine: (input: { name?: string; ink?: Ink | null; rate: number; qty: number }) => void;
+  /** A line from the calculator keypad (build 102), just above the blank one at the foot. */
+  addCalcLine: (input: { id: string; rate: number; qty: number }) => void;
   setLineQty: (index: number, qty: number) => void;
   setLineInk: (index: number, ink: Ink | null) => void;
   addBlankLine: () => void;
@@ -1154,6 +1156,15 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const addCalcLine = useCallback(({ id, rate, qty }: { id: string; rate: number; qty: number }) => {
+    setCart((prev) => {
+      const line: BillLine = { itemId: id, nameKn: '', nameEn: '', qty, rate, lastMode: 'text' };
+      const last = prev[prev.length - 1];
+      // Above the blank line at the foot, so that one stays the next to write on.
+      return last && !lineHasSomething(last) ? [...prev.slice(0, -1), line, last] : [...prev, line];
+    });
+  }, []);
+
   const addLooseLine = useCallback(
     ({ name, ink, rate, qty }: { name?: string; ink?: Ink | null; rate: number; qty: number }) => {
       const trimmed = (name ?? '').trim();
@@ -1539,7 +1550,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken: locked ? null : stockToken, stockOnly, signInPerson, switchUser, pinMode, setPinMode, keepStockToken, renewStockToken,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, addCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
@@ -1553,7 +1564,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames, lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken, stockOnly, signInPerson, switchUser, pinMode, keepStockToken, renewStockToken,
-      addItemToCart, addLooseLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, addCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,

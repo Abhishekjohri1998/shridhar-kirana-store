@@ -10,7 +10,9 @@ import {
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
   rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus, scanInBox,
+  CALC_BILL_KEY, calcTerm, calcTermText, nextLineId,
 } from '@shridhar/shared';
+import { CalcPad } from '../components/CalcPad';
 import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
 import { Dialog } from '../components/Dialog';
 import { ScrollPad } from '../components/ScrollPad';
@@ -319,6 +321,46 @@ export function BillScreen() {
     setNewLinesState(mode);
     void AsyncStorage.setItem(LINE_MODE_KEY, mode).catch(() => undefined);
   };
+  /*
+   * Calculator billing (build 102): a keypad under the bill, each + one item. Kept on the device. The
+   * items it put on are remembered by line id, so C can take the last one back; a line saved,
+   * cleared or removed by hand drops out of that by itself.
+   */
+  const [calcOn, setCalcOnState] = useState(false);
+  useEffect(() => {
+    void AsyncStorage.getItem(CALC_BILL_KEY).then((v) => setCalcOnState(v === '1')).catch(() => undefined);
+  }, []);
+  const setCalcOn = (on: boolean) => {
+    setCalcOnState(on);
+    void AsyncStorage.setItem(CALC_BILL_KEY, on ? '1' : '0').catch(() => undefined);
+  };
+  const [calcTerms, setCalcTerms] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    setCalcTerms((ts) => {
+      const kept = ts.filter((x) => shop.cart.some((l) => l.itemId === x.id));
+      return kept.length === ts.length ? ts : kept;
+    });
+  }, [shop.cart]);
+  useEffect(() => { setCalcTerms([]); }, [shop.activeDraftId]);
+  const calcAdd = (text: string): boolean => {
+    const got = calcTerm(text);
+    if (!got) return false;
+    const id = nextLineId('calc');
+    shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
+    setCalcTerms((ts) => [...ts, { id, text }]);
+    return true;
+  };
+  const calcUndo = (): string | null => {
+    const last = calcTerms[calcTerms.length - 1];
+    if (!last) return null;
+    const index = shop.cart.findIndex((l) => l.itemId === last.id);
+    const line = shop.cart[index];
+    if (index >= 0) shop.removeLine(index);
+    setCalcTerms((ts) => ts.slice(0, -1));
+    // As the line is now, in case its price was changed on the slip since.
+    return line ? calcTermText({ rate: line.rate, qty: line.qty > 0 ? line.qty : 1 }) : last.text;
+  };
+
   /** The line whose pen is rubbing out rather than writing, if any. */
   const [erasing, setErasing] = useState<string | null>(null);
 
@@ -1019,6 +1061,16 @@ export function BillScreen() {
         >
           <Text style={styles.tabNewText}>⌨</Text>
         </Pressable>
+        {/* Calculator billing: a keypad under the bill, each + one item (build 102). */}
+        <Pressable
+          onPress={() => setCalcOn(!calcOn)}
+          style={[styles.tabNew, calcOn && styles.modeOptOn]}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: calcOn }}
+          accessibilityLabel={t('calc.bill')}
+        >
+          <Text style={[styles.tabNewText, calcOn && styles.modeOptTextOn]}>{'🧮 ' + t('calc.bill')}</Text>
+        </Pressable>
         {/* How new lines start on this tablet: writing or typing. Kept on the device. */}
         <View style={styles.modeSwitch} accessibilityRole="radiogroup" accessibilityLabel={t('bill.newLines')}>
           {(['ink', 'text'] as const).map((m) => (
@@ -1467,11 +1519,7 @@ export function BillScreen() {
                                 );
                               })}
                             </View>
-                            {item.units.some((u) => typeof u.cost === 'number' && u.cost > 0) ? (
-                              <Text style={styles.costNote}>
-                                {t('bill.costs') + ': ' + item.units.filter((u) => typeof u.cost === 'number' && u.cost > 0).map((u) => ((shop.lang === 'kn' && u.labelKn) || u.label || u.code) + ' ₹' + money(u.cost!)).join(' · ')}
-                              </Text>
-                            ) : null}
+
                           </View>
                         ))}
                       </ScrollView>
@@ -1479,8 +1527,9 @@ export function BillScreen() {
                     {stock.noteFor(line) ? (
                       <Text style={styles.priceNote}>{priceNote(line)}</Text>
                     ) : null}
+                    {/* What the line's quantity costs the shop: 10 kg of rava at 40.40 is 404 (build 102). */}
                     {stock.costFor(line) != null ? (
-                      <Text style={styles.costNote}>{t('bill.cost', { cost: money(stock.costFor(line)!), unit: line.unit || FALLBACK_UNIT })}</Text>
+                      <Text style={styles.costNote}>{t('bill.cost', { cost: money(round2(stock.costFor(line)! * (line.qty > 0 ? line.qty : 1))) })}</Text>
                     ) : null}
                     {stock.warnFor(line) ? (
                       <Text style={styles.stockWarn}>
@@ -1593,6 +1642,9 @@ export function BillScreen() {
 
         </View>
 
+      {calcOn && view === 'items' ? (
+        <CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />
+      ) : null}
       <View style={styles.foot}>
         {view === 'items' ? (
           /* Nothing here commits anything, so a resting palm has nothing to press. */

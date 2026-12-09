@@ -450,16 +450,95 @@ function build101() {
   check('web: the same', web.includes("' price-missing'"));
   check('tablet: a long name in the suggestions goes on to more lines', bill.includes('<Text style={styles.stockName} numberOfLines={3}>'));
   check('both: the cost under the line, when stock has it', bill.includes("t('bill.cost'") && web.includes("t('bill.cost'"));
+  check('build 102: for the line\'s quantity (10 kg at 40.40 is 404)', [bill, web].every((s) => s.includes('money(round2(stock.costFor(line)! * (line.qty > 0 ? line.qty : 1)))')));
+  check('build 102: not in the suggestions', !bill.includes("t('bill.costs')"));
   const stock = rd('mobile/src/screens/StockScreen.tsx');
   check('stock tab: a pen tap on a box opens the app\'s own writing strip', /PEN_FIELDS/.test(stock) && stock.includes("e.pointerType === 'pen'") && stock.includes('REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + PEN_FIELDS'));
+  check('build 102: every box in use shows the strip; the tablet\'s own pen reading decides the cursor',
+    stock.includes("if (!writable(el)) return;") && stock.includes('await msSinceStylus()') && stock.includes('autoFocus={penField.pen}'));
   check('its labels keep their spaces (the pattern survives the template)', stock.includes("replace(/\\\\s+/g, ' ')"));
   check('Done never reopens it', /lastPen = 0;\n    cur = null;\n    try \{ el\.focus/.test(stock));
   eq('the printer is let go a few seconds after the slip', /let releaseAfterMs = 3000;/.test(rd('mobile/src/print/bluetooth.ts')), true);
   eq('an old balance is counted from the payments', shared.oldBalanceOf([{ amount: -750, kind: 'oldBalance' }, { amount: 300 }, { amount: -100, kind: 'oldBalance', cancelled: true }]), 750);
 }
 
+/** Calculator billing (build 102): the shop's old "Sales" app on the bill screen. */
+function calcBilling() {
+  console.log('\nCalculator billing');
+  const T = (s) => JSON.stringify(shared.calcTerm(s));
+  eq('56 is one at 56', T('56'), JSON.stringify({ rate: 56, qty: 1 }));
+  eq('2x1 is 2 each, one of them', T('2x1'), JSON.stringify({ rate: 2, qty: 1 }));
+  eq('2×3 and 2*3 are 2 each, three of them', [T('2×3'), T('2*3')], [JSON.stringify({ rate: 2, qty: 3 }), JSON.stringify({ rate: 2, qty: 3 })]);
+  eq('a sum is worked out: 100-10 is 90', T('100-10'), JSON.stringify({ rate: 90, qty: 1 }));
+  eq('200-10% is 180', T('200-10%'), JSON.stringify({ rate: 180, qty: 1 }));
+  eq('45÷3 is 15', T('45÷3'), JSON.stringify({ rate: 15, qty: 1 }));
+  eq('half a kilo at 60: 60x0.5', T('60x0.5'), JSON.stringify({ rate: 60, qty: 0.5 }));
+  eq('nothing, or not a price yet, is no item', [shared.calcTerm(''), shared.calcTerm('56x'), shared.calcTerm('0'), shared.calcTerm('10-20')], [null, null, null, null]);
+  eq('the shop\'s screenshot: 56+23+63+52+2x1 is 196', ['56', '23', '63', '52', '2x1'].map((s) => shared.calcTerm(s)).reduce((n, l) => n + l.rate * l.qty, 0), 196);
+  eq('a line goes back to its term', [shared.calcTermText({ rate: 56, qty: 1 }), shared.calcTermText({ rate: 2, qty: 3 }), shared.calcTermText({ rate: 60, qty: 0.5 })], ['56', '2x3', '60x0.5']);
+  eq('the top line shows the items and the one being typed', shared.calcShown(['56', '2x3'], '4'), '56+2×3+4');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  for (const app of ['mobile', 'client']) {
+    const shop = rd(app + '/src/lib/useShop.tsx').replace(/\r\n/g, '\n');
+    check(app + ': a keypad line goes above the blank line at the foot', shop.includes('return last && !lineHasSomething(last) ? [...prev.slice(0, -1), line, last] : [...prev, line];'));
+  }
+  check('tablet: the keypad under the bill, switched on beside Writing/Typing', rd('mobile/src/screens/BillScreen.tsx').includes('<CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />'));
+  check('web: the same', rd('client/src/pages/BillPage.tsx').includes('<CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} />'));
+}
+
+function paymentSlips() {
+  console.log('\nPayment slips (build 102)');
+  const settings = {
+    shopName: 'Shridhar Kirani Stores', footer: 'Thank you, Visit again!', paper: '58mm', language: 'en',
+    showRate: false, inactiveAfterDays: 30,
+  };
+  const en = shared.receiptLabelsFor('en');
+  const slip = {
+    amount: 500, at: '2026-12-09T10:30:00.000Z', note: 'Cash',
+    customer: { name: 'Ramesh', phone: '9886012345' }, balance: 1200,
+  };
+  const doc = shared.buildPaymentReceipt(slip, settings, en);
+  const said = doc.rows.map((r) => (r.t === 'center' ? r.text : r.t === 'kv' ? r.left + '|' + r.right : r.t));
+  eq('the shop, then PAYMENT RECEIPT, then the time', said.slice(0, 2), ['Shridhar Kirani Stores', 'PAYMENT RECEIPT']);
+  check('the time it came in', said.includes(shared.stamp(slip.at)));
+  check('who paid: name and phone on one line', said.includes('Ramesh|9886012345'));
+  check('what came in, large and bold', doc.rows.some((r) => r.t === 'kv' && r.left === 'Received' && r.right === '500' && r.bold === true && r.size === 30));
+  check('what is left now', said.includes('Balance now|1200'));
+  check('the remarks', said.includes('Note: Cash'));
+  check('the shop footer at the foot', said[said.length - 2] === 'Thank you, Visit again!');
+  check('the paper width is the shop\'s roll', doc.width === shared.paperProfile('58mm').dots);
+  const held = shared.buildPaymentReceipt({ ...slip, balance: -150, note: '' }, settings, en)
+    .rows.map((r) => (r.t === 'kv' ? r.left + '|' + r.right : r.t === 'center' ? r.text : r.t));
+  check('money held for them reads as Advance', held.includes('Advance|150') && !held.some((s) => String(s).startsWith('Note')));
+  const unknown = shared.buildPaymentReceipt({ ...slip, balance: undefined }, settings, en).rows;
+  check('no balance known: no balance line', !unknown.some((r) => r.t === 'kv' && (r.left === 'Balance now' || r.left === 'Advance')));
+  check('a typed English slip goes as the printer\'s own text', shared.receiptAsText(doc) !== null);
+  const kn = shared.buildPaymentReceipt({ ...slip, customer: { name: 'Ramesh', nameKn: 'ರಮೇಶ್', phone: '' } },
+    { ...settings, language: 'kn' }, shared.receiptLabelsFor('kn'));
+  const knSaid = kn.rows.map((r) => (r.t === 'center' ? r.text : r.t === 'kv' ? r.left + '|' + r.right : r.t));
+  check('in Kannada: its heading, the name in Kannada, what came in',
+    knSaid.includes('ಪಾವತಿ ರಸೀದಿ') && knSaid.includes('ಹೆಸರು|ರಮೇಶ್') && knSaid.includes('ಪಡೆದ ಹಣ|500') && knSaid.includes('ಈಗಿನ ಬಾಕಿ|1200'),
+    JSON.stringify(knSaid));
+  const text = shared.paymentAsText(slip, 'Shridhar Kirani Stores', en);
+  check('as text for WhatsApp from the website',
+    text.startsWith('Shridhar Kirani Stores\nPAYMENT RECEIPT · ') && text.includes('\nRamesh\nReceived: ₹500\nBalance now: ₹1,200\nNote: Cash'), text);
+  eq('the shared picture\'s file name', shared.paymentSlipName({ amount: 500, at: '2026-12-09T10:30:00' }), 'payment-2026-12-09-500.png');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  for (const [app, file] of [['tablet', 'mobile/src/screens/CustomersScreen.tsx'], ['web', 'client/src/pages/CustomersPage.tsx']]) {
+    const src = rd(file);
+    check(app + ': the slip comes up as soon as a payment is taken', src.includes('if (taken) setSlip({ payment: taken, saved: true, done: null, error: null });'));
+    check(app + ': tapping a payment opens its slip; an old balance still asks to remove it',
+      src.includes("p.kind === 'oldBalance' || p.cancelled") && src.includes('setSlip({ payment: p, saved: false, done: null, error: null })'));
+    check(app + ': print and share from the slip', src.includes('printer.printPayment(slipOf(') && src.includes('printer.sharePayment(slipOf('));
+  }
+  check('tablet: WhatsApp sends the slip\'s picture to the customer\'s chat', rd('mobile/src/screens/CustomersScreen.tsx').includes('printer.whatsappPayment(slipOf(slip.payment), shop.settings, whatsappNumber(open.customer))'));
+  check('web: WhatsApp opens their chat with the slip as text', rd('client/src/pages/CustomersPage.tsx').includes("window.open('https://wa.me/' + whatsappNumber(open.customer) + '?text=' + encodeURIComponent(text)"));
+}
+
 async function main() {
   offlineFlag();
+  calcBilling();
+  paymentSlips();
   build101();
   quotationEdits();
   priceTellsQty();

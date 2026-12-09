@@ -24,7 +24,9 @@ import {
   SHORTCUTS, adjacentBill, customerFieldFor, lineMoveFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
   rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus,
+  CALC_BILL_KEY, calcTerm, calcTermText, nextLineId,
 } from '@shridhar/shared';
+import { CalcPad } from '../components/CalcPad';
 import { useNavigate } from 'react-router-dom';
 import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
 import { Dialog } from '../components/Dialog';
@@ -101,6 +103,42 @@ export function BillPage() {
     setJustSaved(null);
   }, [shop.activeDraftId]);
   const [preview, setPreview] = useState<Bill | null>(null);
+  /*
+   * Calculator billing (build 102): a keypad, each + one item. Kept on this computer. The items it
+   * put on are remembered by line id, so C can take the last one back.
+   */
+  const [calcOn, setCalcOnState] = useState(() => {
+    try { return localStorage.getItem(CALC_BILL_KEY) === '1'; } catch { return false; }
+  });
+  const setCalcOn = (on: boolean) => {
+    setCalcOnState(on);
+    try { localStorage.setItem(CALC_BILL_KEY, on ? '1' : '0'); } catch { /* this visit only */ }
+  };
+  const [calcTerms, setCalcTerms] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    setCalcTerms((ts) => {
+      const kept = ts.filter((x) => shop.cart.some((l) => l.itemId === x.id));
+      return kept.length === ts.length ? ts : kept;
+    });
+  }, [shop.cart]);
+  useEffect(() => { setCalcTerms([]); }, [shop.activeDraftId]);
+  const calcAdd = (text: string): boolean => {
+    const got = calcTerm(text);
+    if (!got) return false;
+    const id = nextLineId('calc');
+    shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
+    setCalcTerms((ts) => [...ts, { id, text }]);
+    return true;
+  };
+  const calcUndo = (): string | null => {
+    const last = calcTerms[calcTerms.length - 1];
+    if (!last) return null;
+    const index = shop.cart.findIndex((l) => l.itemId === last.id);
+    const line = shop.cart[index];
+    if (index >= 0) shop.removeLine(index);
+    setCalcTerms((ts) => ts.slice(0, -1));
+    return line ? calcTermText({ rate: line.rate, qty: line.qty > 0 ? line.qty : 1 }) : last.text;
+  };
   /** Price text per line, so half-typed values like "12." survive keystrokes. */
   const [priceText, setPriceText] = useState<Record<string, string>>({});
   /** The same for the quantity of a typed line: '' while the box is entered, until typed in. */
@@ -825,6 +863,10 @@ export function BillPage() {
         >
           ⌨
         </button>
+        {/* Calculator billing: a keypad beside the bill, each + one item (build 102). */}
+        <button type="button" className={'btn plain calc-bill-toggle' + (calcOn ? ' on' : '')} aria-pressed={calcOn} onClick={() => setCalcOn(!calcOn)}>
+          🧮 {t('calc.bill')}
+        </button>
         {/* How new lines start on this computer: writing or typing. Kept on the device. */}
         <span className="mode-switch" role="group" aria-label={t('bill.newLines')} title={t('bill.newLines')}>
           <button type="button" className={newLines === 'ink' ? 'on' : ''} aria-pressed={newLines === 'ink'} onClick={() => setNewLines('ink')}>{t('bill.modeWrite')}</button>
@@ -1185,7 +1227,8 @@ export function BillPage() {
                         </ul>
                       ) : null}
                       {stock.noteFor(line) ? <span className="price-note">{priceNote(line)}</span> : null}
-                      {stock.costFor(line) != null ? <span className="cost-note">{t('bill.cost', { cost: money(stock.costFor(line)!), unit: line.unit || FALLBACK_UNIT })}</span> : null}
+                      {/* What the line's quantity costs the shop: 10 kg of rava at 40.40 is 404 (build 102). */}
+                      {stock.costFor(line) != null ? <span className="cost-note">{t('bill.cost', { cost: money(round2(stock.costFor(line)! * (line.qty > 0 ? line.qty : 1))) })}</span> : null}
                       {stock.warnFor(line) ? (
                         <span className="stock-warn">
                           {stock.warnFor(line) === 'below' ? t('stock.warnBelow') : t('stock.warnAbove')}
@@ -1280,6 +1323,8 @@ export function BillPage() {
           </div>
         </div>
       </div>
+
+      {calcOn ? <CalcPad terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} t={t} /> : null}
 
       <div className="cart">
         <div className="cart-head">
