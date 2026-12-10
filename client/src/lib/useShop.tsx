@@ -152,8 +152,13 @@ type Shop = {
   addItemToCart: (item: Item, qty?: number) => void;
   /** A line typed by hand, written by hand, or with no description at all -- all are allowed. */
   addLooseLine: (input: { name?: string; ink?: Ink | null; rate: number; qty: number }) => void;
-  /** A line from the calculator keypad (build 102), just above the blank one at the foot. */
+  /**
+   * A line from the calculator keypad (build 102), just above the blank one at the foot. Already on
+   * the bill (build 103, the item being typed): its rate and quantity follow the keys instead.
+   */
   addCalcLine: (input: { id: string; rate: number; qty: number }) => void;
+  /** The keypad's line taken off the bill again, by id: AC, or the keys rubbed out to nothing. */
+  dropCalcLine: (id: string) => void;
   setLineQty: (index: number, qty: number) => void;
   setLineInk: (index: number, ink: Ink | null) => void;
   addBlankLine: () => void;
@@ -866,11 +871,24 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
   const addCalcLine = useCallback(({ id, rate, qty }: { id: string; rate: number; qty: number }) => {
     setCart((prev) => {
+      // On the bill already: the item being typed, its rate and quantity following the keys.
+      const at = prev.findIndex((l) => l.itemId === id);
+      if (at >= 0) {
+        const old = prev[at]!;
+        if (old.rate === rate && old.qty === qty) return prev;
+        const next = [...prev];
+        next[at] = { ...old, rate, qty };
+        return next;
+      }
       const line: BillLine = { itemId: id, nameKn: '', nameEn: '', qty, rate, lastMode: 'text' };
       const last = prev[prev.length - 1];
       // Above the blank line at the foot, so that one stays the next to write on.
       return last && !lineHasSomething(last) ? [...prev.slice(0, -1), line, last] : [...prev, line];
     });
+  }, []);
+
+  const dropCalcLine = useCallback((id: string) => {
+    setCart((prev) => (prev.some((l) => l.itemId === id) ? prev.filter((l) => l.itemId !== id) : prev));
   }, []);
 
   const addLooseLine = useCallback(({ name, ink, rate, qty }: { name?: string; ink?: Ink | null; rate: number; qty: number }) => {
@@ -1252,7 +1270,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
-      addItemToCart, addLooseLine, addCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
@@ -1265,7 +1283,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
       paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
-      addItemToCart, addLooseLine, addCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
+      addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,

@@ -91,6 +91,9 @@ both `usePrint`), the existing row kinds only, with the customer's balance as it
 
 **Build 103:** the keypad as the shop drew it: AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . beside a
 tall +. 🖨 adds what is typed, then asks for Print (`calcPrintAsk`), done after the render that has the line.
+Build 104: the keys are a block about 60% wide in the middle. The item being typed is on its line from
+the first key (`calcTyping`, `calcType`, `calcLive`): the rate box, then the quantity after x; + leaves it
+there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` takes it off (AC).
 
 ## Rules that have cost real time before
 

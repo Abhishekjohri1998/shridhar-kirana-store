@@ -17,6 +17,15 @@ export type CalcLine = { rate: number; qty: number };
  * worked out as a sum ("100-10" is 90, "45÷3" is 15, "200-10%" is 180) is that much, one of it.
  * Null when it is not a price above 0 yet.
  */
+/**
+ * The item as it stands while the keys are still being pressed (build 104), for its bill line:
+ * "56" is 56 one of it, "56×" or "56." still 56 (they wait for the next digit), "56×3" 56 three of them.
+ * Null when there is nothing that is a price yet.
+ */
+export function calcTyping(raw: string): CalcLine | null {
+  return calcTerm(String(raw ?? '').replace(/[\s×*xX÷\/%\-−–—.]+$/, ''));
+}
+
 export function calcTerm(raw: string): CalcLine | null {
   const t = String(raw ?? '').replace(/\s+/g, '').replace(/[×*X]/g, 'x').replace(/[−–—]/g, '-');
   if (!t) return null;

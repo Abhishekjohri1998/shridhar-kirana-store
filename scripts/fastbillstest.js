@@ -477,6 +477,13 @@ function calcBilling() {
   eq('the shop\'s screenshot: 56+23+63+52+2x1 is 196', ['56', '23', '63', '52', '2x1'].map((s) => shared.calcTerm(s)).reduce((n, l) => n + l.rate * l.qty, 0), 196);
   eq('a line goes back to its term', [shared.calcTermText({ rate: 56, qty: 1 }), shared.calcTermText({ rate: 2, qty: 3 }), shared.calcTermText({ rate: 60, qty: 0.5 })], ['56', '2x3', '60x0.5']);
   eq('the top line shows the items and the one being typed', shared.calcShown(['56', '2x3'], '4'), '56+2×3+4');
+  // Build 104: the item on its line while it is typed -- the rate first, the quantity after ×.
+  const typing = (s) => JSON.stringify(shared.calcTyping(s));
+  eq('typing 56: 56 in the rate box, one of it', typing('56'), JSON.stringify({ rate: 56, qty: 1 }));
+  eq('56× still 56 (the sign waits for its number)', [typing('56x'), typing('56×'), typing('56-')], [typing('56'), typing('56'), typing('56')]);
+  eq('56×3: the quantity box goes to 3', typing('56x3'), JSON.stringify({ rate: 56, qty: 3 }));
+  eq('a sum so far is its answer: 100-10 is 90', typing('100-10'), JSON.stringify({ rate: 90, qty: 1 }));
+  eq('nothing typed, or no price yet, is no line', [shared.calcTyping(''), shared.calcTyping('x'), shared.calcTyping('10-20')], [null, null, null]);
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
   for (const app of ['mobile', 'client']) {
     const shop = rd(app + '/src/lib/useShop.tsx').replace(/\r\n/g, '\n');
@@ -487,6 +494,13 @@ function calcBilling() {
   for (const [app, file] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
     const src = rd(file);
     check(app + ': the keypad under the bill, switched on beside Writing/Typing', src.includes(padProps) && src.includes(padPrint));
+    check(app + ': every key puts the item being typed on its line, by the same id until +',
+      src.includes('const got = calcTyping(text);') && src.includes("const id = live?.id ?? nextLineId('calc');")
+      && src.includes('onType={calcType} onLeave={calcLeave}'));
+    check(app + ': + leaves the typed line where it is and starts the next',
+      src.includes("const id = calcLive.current?.id ?? nextLineId('calc');\n    calcLive.current = null;"));
+    check(app + ': saved or taken off while typed, the keypad starts afresh', src.includes('key={calcPadKey}')
+      && src.includes('if (live && !shop.cart.some((l) => l.itemId === live.id)) {'));
     check(app + ': its print key prints after the render that has the item it just added',
       src.includes('if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;\n    void onPrint();'));
   }
@@ -499,7 +513,17 @@ function calcBilling() {
   check('web keypad: the same, with + two rows tall',
     web.includes("'AC', 'C', '÷', PRINT,\n    '7', '8', '9', '−',\n    '4', '5', '6', '×',\n    '1', '2', '3', '+',\n    '0', '=', '.',")
     && rd('client/src/styles.css').includes('.calc-pad-key.tall { grid-row: span 2;'));
+  check('build 104: the keys about 60% of the width, in the middle, as drawn',
+    tab.includes("keys: { width: '60%', minWidth: 300, maxWidth: '100%', alignSelf: 'center', gap: 6 },")
+    && rd('client/src/styles.css').includes('.calc-pad-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 60%;'));
+  for (const app of ['mobile', 'client']) {
+    const shop = rd(app + '/src/lib/useShop.tsx');
+    check(app + ': a keypad line already on the bill is updated, not added twice',
+      shop.includes('const at = prev.findIndex((l) => l.itemId === id);') && shop.includes('next[at] = { ...old, rate, qty };'));
+  }
   for (const [app, src] of [['tablet', tab], ['web', web]]) {
+    check(app + ': each change to the box goes to the bill, and leaving keeps a half-typed item',
+      src.includes('    onType(v);\n') && src.includes('useEffect(() => () => leave.current(), []);'));
     check(app + ': 🖨 puts what is typed on the bill first, and prints only if it was a price',
       src.includes('if (k === PRINT) {\n      if (printing) return;\n      if (commit()) onPrint();'));
     check(app + ': no % or 00 keys any more', !/'%', '÷'|'00'/.test(src));

@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { calcShown, calcTerm, money, type MsgKey } from '@shridhar/shared';
+import { calcShown, money, type MsgKey } from '@shridhar/shared';
 import { C, R } from '../theme';
 
 /** The print key's name among the keys; drawn as 🖨 with "Print" under it. */
@@ -13,9 +13,11 @@ const PRINT = 'print';
  *
  * Laid out as the shop drew it (build 103): AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . with a
  * tall + beside the last two rows. 🖨 puts what is typed on the bill, then saves and prints it.
+ * The item being typed shows on its bill line from the first key: 56 in the rate box, and 56×3
+ * puts 3 in the quantity box. The keys sit in a block about 60% of the width, as drawn (build 104).
  */
 export function CalcPad({
-  terms, total, onAdd, onUndo, onPrint, printing, t,
+  terms, total, onAdd, onUndo, onType, onLeave, onPrint, printing, t,
 }: {
   /** The items this keypad put on the bill, as typed. */
   terms: string[];
@@ -24,6 +26,10 @@ export function CalcPad({
   onAdd: (term: string) => boolean;
   /** Takes the last item back off the bill and hands back its term, or null. */
   onUndo: () => string | null;
+  /** Every change to the box: the bill shows the item being typed on its line as it is typed. */
+  onType: (entry: string) => void;
+  /** The keypad going away (another view, switched off): an item half typed stays on the bill. */
+  onLeave: () => void;
   /** Saves and prints the bill, once the item just added is on it. */
   onPrint: () => void;
   /** A bill is being saved or printed: the print key waits. */
@@ -35,12 +41,18 @@ export function CalcPad({
   const latest = useRef('');
   const setEntry = (next: string | ((e: string) => string)) => {
     const v = typeof next === 'function' ? next(latest.current) : next;
+    if (v === latest.current) return;
     latest.current = v;
     setEntryState(v);
+    onType(v);
   };
+  // Put away with an item half typed: it stays on the bill (the latest handler, not the first one's).
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  useEffect(() => () => leave.current(), []);
   const [bad, setBad] = useState(false);
-  const now = calcTerm(entry);
-  const shownTotal = total + (now ? now.rate * now.qty : 0);
+  // The item being typed is on the bill already (build 103), so the bill's total has it.
+  const shownTotal = total;
 
   /** What is typed, onto the bill. False when it is not a price (and it stays in the box). */
   const commit = (): boolean => {
@@ -122,17 +134,19 @@ export function CalcPad({
         <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit>{money(shownTotal)}</Text>
         {bad ? <Text style={styles.badText}>{t('calc.bad')}</Text> : null}
       </View>
-      {top.map((row, r) => (
-        <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
-      ))}
-      {/* The last two rows, with + standing the height of both beside them. */}
-      <View style={styles.row}>
-        <View style={styles.bottomLeft}>
-          {bottom.map((row, r) => (
-            <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
-          ))}
+      <View style={styles.keys}>
+        {top.map((row, r) => (
+          <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
+        ))}
+        {/* The last two rows, with + standing the height of both beside them. */}
+        <View style={styles.row}>
+          <View style={styles.bottomLeft}>
+            {bottom.map((row, r) => (
+              <View key={r} style={styles.row}>{row.map((k) => key(k))}</View>
+            ))}
+          </View>
+          {key('+', true)}
         </View>
-        {key('+', true)}
       </View>
     </View>
   );
@@ -145,6 +159,8 @@ const styles = StyleSheet.create({
   sum: { color: C.soft, fontSize: 17, textAlign: 'right' },
   total: { color: C.ink, fontSize: 40, fontWeight: '800', textAlign: 'right' },
   badText: { color: C.danger, fontWeight: '700', textAlign: 'right' },
+  // As the shop drew it: the keys in a narrower block in the middle, not across the whole screen.
+  keys: { width: '60%', minWidth: 300, maxWidth: '100%', alignSelf: 'center', gap: 6 },
   row: { flexDirection: 'row', gap: 6 },
   bottomLeft: { flex: 3, gap: 6 },
   key: {

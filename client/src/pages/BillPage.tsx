@@ -24,7 +24,7 @@ import {
   SHORTCUTS, adjacentBill, customerFieldFor, lineMoveFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
   rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus,
-  CALC_BILL_KEY, calcTerm, calcTermText, nextLineId,
+  CALC_BILL_KEY, calcTerm, calcTermText, calcTyping, nextLineId,
 } from '@shridhar/shared';
 import { CalcPad } from '../components/CalcPad';
 import { useNavigate } from 'react-router-dom';
@@ -121,23 +121,66 @@ export function BillPage() {
       return kept.length === ts.length ? ts : kept;
     });
   }, [shop.cart]);
-  useEffect(() => { setCalcTerms([]); }, [shop.activeDraftId]);
+  /*
+   * The item the keypad is typing (build 103): on the bill from the first key, the number in its
+   * rate box and what comes after × in its quantity box; + leaves it there and starts the next.
+   */
+  const calcLive = useRef<{ id: string; text: string } | null>(null);
+  /** Bumped to give the keypad an empty box: a new bill, or the item being typed gone from this one. */
+  const [calcPadKey, setCalcPadKey] = useState(0);
+  useEffect(() => {
+    // Saved, cleared or taken off by hand while it was being typed: the keypad starts afresh.
+    const live = calcLive.current;
+    if (live && !shop.cart.some((l) => l.itemId === live.id)) {
+      calcLive.current = null;
+      setCalcPadKey((n) => n + 1);
+    }
+  }, [shop.cart]);
+  useEffect(() => {
+    setCalcTerms([]);
+    calcLive.current = null;
+    setCalcPadKey((n) => n + 1);
+  }, [shop.activeDraftId]);
+  /** Every key: the line shows the price so far; a sign at the end is not counted until its number comes. */
+  const calcType = (text: string) => {
+    const got = calcTyping(text);
+    const live = calcLive.current;
+    if (!got) {
+      if (live) shop.dropCalcLine(live.id);
+      calcLive.current = null;
+      return;
+    }
+    const id = live?.id ?? nextLineId('calc');
+    calcLive.current = { id, text: calcTermText(got) };
+    shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
+  };
   const calcAdd = (text: string): boolean => {
     const got = calcTerm(text);
     if (!got) return false;
-    const id = nextLineId('calc');
+    const id = calcLive.current?.id ?? nextLineId('calc');
+    calcLive.current = null;
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
     setCalcTerms((ts) => [...ts, { id, text }]);
     return true;
   };
+  /** The keypad put away with an item half typed: it stays on the bill as it is. */
+  const calcLeave = () => {
+    const live = calcLive.current;
+    calcLive.current = null;
+    if (live) setCalcTerms((ts) => [...ts, live]);
+  };
   const calcUndo = (): string | null => {
     const last = calcTerms[calcTerms.length - 1];
     if (!last) return null;
-    const index = shop.cart.findIndex((l) => l.itemId === last.id);
-    const line = shop.cart[index];
-    if (index >= 0) shop.removeLine(index);
+    const line = shop.cart.find((l) => l.itemId === last.id);
     setCalcTerms((ts) => ts.slice(0, -1));
-    return line ? calcTermText({ rate: line.rate, qty: line.qty > 0 ? line.qty : 1 }) : last.text;
+    if (line) {
+      // Back to being typed: it stays on the bill and follows the keys again; AC takes it off.
+      const text = calcTermText({ rate: line.rate, qty: line.qty > 0 ? line.qty : 1 });
+      calcLive.current = { id: last.id, text };
+      return text;
+    }
+    return last.text;
   };
   /** Price text per line, so half-typed values like "12." survive keystrokes. */
   const [priceText, setPriceText] = useState<Record<string, string>>({});
@@ -1337,7 +1380,9 @@ export function BillPage() {
       </div>
 
       {calcOn ? <CalcPad
+        key={calcPadKey}
         terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}
+        onType={calcType} onLeave={calcLeave}
         onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
       /> : null}
 
