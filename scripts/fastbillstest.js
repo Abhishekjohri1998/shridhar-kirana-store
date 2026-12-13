@@ -453,7 +453,7 @@ function build101() {
   check('build 102: for the line\'s quantity (10 kg at 40.40 is 404)', [bill, web].every((s) => s.includes('money(round2(stock.costFor(line)! * (line.qty > 0 ? line.qty : 1)))')));
   check('build 102: not in the suggestions', !bill.includes("t('bill.costs')"));
   const stock = rd('mobile/src/screens/StockScreen.tsx');
-  check('stock tab: a pen tap on a box opens the app\'s own writing strip', /PEN_FIELDS/.test(stock) && stock.includes("e.pointerType === 'pen'") && stock.includes('REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + PEN_FIELDS'));
+  check('stock tab: the app\'s own writing strip is still there, behind its switch (build 105)', /PEN_FIELDS/.test(stock) && stock.includes("e.pointerType === 'pen'") && stock.includes('REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + KEEP_IN_VIEW + PEN_FIELDS'));
   check('build 102: every box in use shows the strip; the tablet\'s own pen reading decides the cursor',
     stock.includes("if (!writable(el)) return;") && stock.includes('await msSinceStylus()') && stock.includes('autoFocus={penField.pen}'));
   check('its labels keep their spaces (the pattern survives the template)', stock.includes("replace(/\\\\s+/g, ' ')"));
@@ -570,7 +570,7 @@ function paymentSlips() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const [app, file] of [['tablet', 'mobile/src/screens/CustomersScreen.tsx'], ['web', 'client/src/pages/CustomersPage.tsx']]) {
     const src = rd(file);
-    check(app + ': the slip comes up as soon as a payment is taken', src.includes('if (taken) setSlip({ payment: taken, saved: true, done: null, error: null });'));
+    check(app + ': the slip comes up as soon as a payment is taken', src.includes('setSlip({ payment: taken, saved: true, done: null, error: null });'));
     check(app + ': tapping a payment opens its slip; an old balance still asks to remove it',
       src.includes("p.kind === 'oldBalance' || p.cancelled") && src.includes('setSlip({ payment: p, saved: false, done: null, error: null })'));
     check(app + ': print and share from the slip', src.includes('printer.printPayment(slipOf(') && src.includes('printer.sharePayment(slipOf('));
@@ -579,8 +579,88 @@ function paymentSlips() {
   check('web: WhatsApp opens their chat with the slip as text', rd('client/src/pages/CustomersPage.tsx').includes("window.open('https://wa.me/' + whatsappNumber(open.customer) + '?text=' + encodeURIComponent(text)"));
 }
 
+/* Build 105: Update balance, dates by touch, Paid 0, the calculator per bill, QR cards, the camera. */
+function build105() {
+  console.log('\nBuild 105');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  // Update balance: owes 290; set 500 adds 210, set 90 records 200 paid.
+  const now = new Date().toISOString();
+  eq('case 1: owes 290, set 500 -> 210 added', shared.balanceStep(290, [], [], now, 500), { before: 290, change: 210 });
+  eq('case 2: owes 290, set 90 -> 200 paid', shared.balanceStep(290, [], [], now, 90), { before: 290, change: -200 });
+  eq('the same figure changes nothing', shared.balanceStep(290, [], [], now, 290).change, 0);
+  // On a day before later entries: those come off the balance now.
+  const bills = [{ at: '2026-12-05T10:00:00.000Z', total: 300, paid: 100 }, { at: '2026-11-20T10:00:00.000Z', total: 50, paid: 0 },
+    { at: '2026-12-06T10:00:00.000Z', total: 999, paid: 0, cancelled: true }];
+  const pays = [{ at: '2026-12-07T10:00:00.000Z', amount: 150 }, { at: '2026-12-08T10:00:00.000Z', amount: -40, kind: 'oldBalance' },
+    { at: '2026-12-09T10:00:00.000Z', amount: 500, cancelled: true }];
+  // Now 140 = 50 + 200 - 150 + 40. On 1 Dec only the 50 bill was there.
+  eq('the balance on an earlier day is worked back', shared.balanceAsOf(140, bills, pays, '2026-12-01T00:00:00.000Z'), 50);
+  eq('after the last entry it is the balance now', shared.balanceAsOf(140, bills, pays, '2026-12-31T00:00:00.000Z'), 140);
+  const picked = new Date(2026, 11, 1, 18, 30).toISOString();
+  eq('a past minute is recorded at its end, after the rest of that minute',
+    new Date(shared.setBalanceAt(picked, new Date(2026, 11, 13))).getSeconds(), 59);
+  const mid = new Date(2026, 11, 13, 9, 15, 20);
+  eq('the minute still going on is recorded now', shared.setBalanceAt(new Date(2026, 11, 13, 9, 15).toISOString(), mid), mid.toISOString());
+  eq('the total balance as typed', [shared.parseBalance('500'), shared.parseBalance('₹1,250.50'), shared.parseBalance('-75'), shared.parseBalance('5x')], [500, 1250.5, -75, null]);
+  for (const [app, file] of [['tablet', 'mobile/src/screens/CustomersScreen.tsx'], ['web', 'client/src/pages/CustomersPage.tsx']]) {
+    const src = rd(file);
+    check(app + ': Update balance replaces Add old balance', src.includes("t('pay.setAdd')") && !src.includes("t('pay.oldAdd')") && src.includes('api.setBalance('));
+    check(app + ': a balance that went down shows its payment slip', src.includes("done.payment.kind !== 'oldBalance'"));
+    check(app + ': the dialog says what will happen first', src.includes("t('pay.setAdds'") && src.includes("t('pay.setPays'"));
+    check(app + ': a QR card to print and share', src.includes('printer.printCard(open.customer') && src.includes('printer.shareCard(open.customer'));
+  }
+  check('tablet: dates by calendar and clock', rd('mobile/src/screens/CustomersScreen.tsx').includes('<DateTimeField')
+    && rd('mobile/src/screens/BillScreen.tsx').includes('<DateTimeField'));
+  check('web: the browser\'s own date and time picker', rd('client/src/pages/CustomersPage.tsx').includes('type="datetime-local"')
+    && rd('client/src/pages/BillPage.tsx').includes('type="datetime-local"'));
+  check('the picker writes what payments already read', shared.parseLocalInput('2026-12-01T18:30') != null && shared.parseDayInput('2026-12-01 18:30') != null);
+  // Paid 0 for a customer; walk-in stays in full.
+  for (const [app, file] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
+    const src = rd(file);
+    check(app + ': a customer\'s blank Paid box is 0', src.includes('parsePaid(paid, shop.customer && !shop.quotationMode ? 0 : toPay)'));
+    check(app + ': the calculator is the bill\'s, not the device\'s', src.includes('const calcOn = shop.calcOn;') && !src.includes('CALC_BILL_KEY'));
+    check(app + ': the keypad\'s item is kept in sight', src.includes('calcFollow.current = id;'));
+    check(app + ': a customer\'s QR card scanned puts them on the bill', src.includes('customerIdFromScan(code)') && src.includes('shop.setCustomer(got.customer)'));
+  }
+  eq('blank is 0 against 0', shared.parsePaid('', 0), { ok: true, value: 0 });
+  for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
+    check(f + ': editing a customer\'s bill keeps its paid figure', rd(f).includes('const inFull = !who && '));
+  }
+  eq('a parked bill keeps its calculator', shared.reviveDraft({ ...shared.emptyDraft('t1'), calc: true }).calc, true);
+  eq('a new bill starts without it', shared.emptyDraft('t2').calc, undefined);
+  eq('keepInView: below the fold, foot to the bottom edge', shared.keepInView({ rowTop: 700, rowHeight: 50, offset: 0, viewport: 500 }), 250);
+  eq('keepInView: in view, left alone', shared.keepInView({ rowTop: 100, rowHeight: 50, offset: 0, viewport: 500 }), null);
+  eq('keepInView: above, to the top', shared.keepInView({ rowTop: 100, rowHeight: 50, offset: 300, viewport: 500 }), 100);
+  // QR cards.
+  const qrText = shared.customerQrText('p919886012345');
+  check('the card\'s code is one a keyboard scanner types as a scan', /^[0-9A-Za-z-]+$/.test(qrText) && qrText.length <= shared.SCAN_MAX_CHARS, qrText);
+  eq('scanned back to the customer', shared.customerIdFromScan(qrText), 'p919886012345');
+  eq('a product barcode is not a customer', shared.customerIdFromScan('8901234567890'), null);
+  const bits = shared.qrBits(qrText);
+  check('a square code', bits.length >= 21 && bits.every((r) => r.length === bits.length && /^[01]+$/.test(r)), String(bits.length));
+  check('with its finder pattern in the corner', bits[0].startsWith('1111111') && bits[6].startsWith('1111111') && bits[1].startsWith('1000001'));
+  const card = shared.buildCustomerCard({ id: 'p919886012345', name: 'Ramesh', phone: '9886012345' },
+    { shopName: 'Shridhar Kirani Stores', footer: 'Thank you', paper: '58mm', language: 'en' });
+  const qrRow = card.rows.find((r) => r.t === 'qr');
+  check('the card carries the code', qrRow && qrRow.bits.join('') === bits.join(''));
+  check('about half the roll across', qrRow && qrRow.bits.length * qrRow.dot > 384 * 0.3 && qrRow.bits.length * qrRow.dot < 384 * 0.6, qrRow && String(qrRow.dot));
+  eq('a card goes to the printer as a picture', shared.canPrintAsText(card), false);
+  eq('its file name', shared.customerCardName({ id: 'p919886012345' }), 'customer-p919886012345.png');
+  // The camera, and the Stock tab.
+  const cam = rd('mobile/src/components/CameraScan.tsx');
+  check('camera: barcodes and QR, the same code not twice in a moment', cam.includes("'ean13'") && cam.includes("'qr'") && cam.includes('SAME_CODE_MS'));
+  check('camera: every code goes the scanner\'s way', rd('mobile/src/screens/BillScreen.tsx').includes('onCode={(code) => onScan.current(code)}'));
+  check('camera: the microphone is left out of the APK', rd('mobile/build-apk.sh').includes('RECORD_AUDIO" tools:node="remove"'));
+  const stock = rd('mobile/src/screens/StockScreen.tsx');
+  check('stock tab: the box in use is brought above the keyboard', stock.includes('KEEP_IN_VIEW') && stock.includes("scrollIntoView({ block: 'center'"));
+  check('stock tab: no writing strip unless switched on', stock.includes('if (!stripOn.current) return;'));
+  check('stock search: room for a whole group', rd('mobile/src/lib/useStockSuggest.ts').includes('api.stockItems(q, SUGGEST_LIMIT)')
+    && rd('client/src/lib/useStockSuggest.ts').includes('api.stockItems(q, SUGGEST_LIMIT)') && rd('server/src/routes.ts').includes('.max(50).default(8)'));
+}
+
 async function main() {
   offlineFlag();
+  build105();
   calcBilling();
   paymentSlips();
   build101();
@@ -683,6 +763,29 @@ async function main() {
     const none = await call('/bills', 'POST', { lines: [{ itemId: 'a', qty: 1, rate: 1 }] });
     eq('no clientId saves as it always did', none.status, 201);
     eq('the clientId is kept on the bill', first.body.clientId, 'draft_abc');
+
+    console.log('\nUpdate balance (build 105)');
+    const abhi = (await call('/customers', 'POST', { name: 'Abhishek', phone: '9000000777' })).body;
+    await call('/bills', 'POST', { lines: [{ itemId: 'u1', qty: 1, rate: 290 }], customerId: abhi.id, paid: 0 });
+    eq('he owes 290', (await call('/customers/' + abhi.id)).body.customer.balance, 290);
+    const raised = await call('/customers/' + abhi.id + '/set-balance', 'POST', { balance: 500, note: 'Balance set to 500' });
+    eq('set to 500: recorded', raised.status, 201);
+    eq('as 210 added to his balance', raised.body.payment.kind + ' ' + raised.body.payment.amount, 'oldBalance -210');
+    eq('it says what it was before', raised.body.before, 290);
+    eq('and he owes 500', raised.body.customer.balance, 500);
+    const back = await call('/customers/' + abhi.id + '/set-balance', 'POST', { balance: 100, at: '2020-06-01T10:00:00.000Z' });
+    eq('back-dated before everything: it was 0 then', back.body.before, 0);
+    eq('so 100 more is added, on that day', back.body.payment.amount + ' ' + back.body.payment.at.slice(0, 10), '-100 2020-06-01');
+    eq('and he owes 600 now', back.body.customer.balance, 600);
+    const ravi = (await call('/customers', 'POST', { name: 'Ravi', phone: '9000000778' })).body;
+    await call('/bills', 'POST', { lines: [{ itemId: 'u2', qty: 1, rate: 290 }], customerId: ravi.id, paid: 0 });
+    const down = await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 90 });
+    eq('owes 290, set to 90: a payment of 200', down.body.payment.amount + ' ' + (down.body.payment.kind ?? 'payment'), '200 payment');
+    eq('and he owes 90', down.body.customer.balance, 90);
+    const same = await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 90 });
+    eq('the same again records nothing', same.status + ' ' + same.body.payment, '200 null');
+    eq('an unknown customer is a 404', (await call('/customers/nobody/set-balance', 'POST', { balance: 5 })).status, 404);
+    eq('a balance that is not a number is refused', (await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 'lots' })).status, 400);
 
     console.log('\nHidden lines reach the saved bill');
     const hid = (await call('/bills', 'POST', { lines: [

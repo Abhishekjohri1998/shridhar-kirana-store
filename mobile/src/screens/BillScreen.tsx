@@ -4,13 +4,13 @@ import {
 } from 'react-native';
 import {
   FALLBACK_UNIT, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
-  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal,
+  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan,
   isDraftEmpty, money, pageFlip, parsePaid, parsePrice, round2, slipTailPadding,
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
   rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus, scanInBox,
-  CALC_BILL_KEY, calcTerm, calcTermText, calcTyping, nextLineId,
+  calcTerm, calcTermText, calcTyping, nextLineId,
 } from '@shridhar/shared';
 import { CalcPad } from '../components/CalcPad';
 import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
@@ -25,6 +25,8 @@ import { useShop } from '../lib/useShop';
 import { useStockSuggest } from '../lib/useStockSuggest';
 import { onHardwareKey, onHardwareScan, onHardwareShortcut, setSuggestOpen, setTakeEnter, setUnitMenuOpen } from '../lib/native';
 import { api } from '../lib/api';
+import { DateTimeField } from '../components/DateTimeField';
+import { CameraScan } from '../components/CameraScan';
 import { C, R, TYPE, shadow } from '../theme';
 
 /**
@@ -163,6 +165,8 @@ export function BillScreen() {
    * goes on the open bill: one more of a product already on it, else the blank line at the foot.
    */
   const [scanNote, setScanNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  /** The camera as a scanner (build 105), open over the Bill screen. */
+  const [camOpen, setCamOpen] = useState(false);
   useEffect(() => {
     if (!scanNote) return undefined;
     const timer = setTimeout(() => setScanNote(null), scanNote.bad ? 6000 : 3000);
@@ -171,6 +175,19 @@ export function BillScreen() {
   const onScan = useRef<(code: string) => void>(() => undefined);
   onScan.current = (code: string) => {
     void (async () => {
+      // A customer's QR card (build 105): them on this bill, not an item; the camera has done its job.
+      const who = customerIdFromScan(code);
+      if (who) {
+        try {
+          const got = await api.getCustomer(who);
+          shop.setCustomer(got.customer);
+          setScanNote({ text: t('bill.scanCustomer', { name: customerName(got.customer, shop.lang) || got.customer.phone }) });
+          setCamOpen(false);
+        } catch {
+          setScanNote({ text: t('bill.scanNoCustomer'), bad: true });
+        }
+        return;
+      }
       const got = shop.stockOn ? await api.stockBarcode(code) : ({ kind: 'off' } as const);
       if (got.kind === 'unknown') {
         setScanNote({ text: t('bill.scanUnknown', { code }), bad: true });
@@ -322,18 +339,12 @@ export function BillScreen() {
     void AsyncStorage.setItem(LINE_MODE_KEY, mode).catch(() => undefined);
   };
   /*
-   * Calculator billing (build 102): a keypad under the bill, each + one item. Kept on the device. The
-   * items it put on are remembered by line id, so C can take the last one back; a line saved,
-   * cleared or removed by hand drops out of that by itself.
+   * Calculator billing (build 102): a keypad under the bill, each + one item. On for the bill it was
+   * turned on for (build 105), not the device. The items it put on are remembered by line id, so C
+   * can take the last one back; a line saved, cleared or removed by hand drops out of that by itself.
    */
-  const [calcOn, setCalcOnState] = useState(false);
-  useEffect(() => {
-    void AsyncStorage.getItem(CALC_BILL_KEY).then((v) => setCalcOnState(v === '1')).catch(() => undefined);
-  }, []);
-  const setCalcOn = (on: boolean) => {
-    setCalcOnState(on);
-    void AsyncStorage.setItem(CALC_BILL_KEY, on ? '1' : '0').catch(() => undefined);
-  };
+  const calcOn = shop.calcOn;
+  const setCalcOn = shop.setCalcOn;
   const [calcTerms, setCalcTerms] = useState<{ id: string; text: string }[]>([]);
   useEffect(() => {
     setCalcTerms((ts) => {
@@ -361,6 +372,29 @@ export function BillScreen() {
     calcLive.current = null;
     setCalcPadKey((n) => n + 1);
   }, [shop.activeDraftId]);
+  /*
+   * The keypad's item stays in sight (build 105): the eighth item was below the fold with the keys
+   * open. Done after the render that has the row, and again once it has been measured.
+   */
+  const calcFollow = useRef<string | null>(null);
+  useEffect(() => {
+    const id = calcFollow.current;
+    if (!id) return undefined;
+    calcFollow.current = null;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const go = () => {
+      const top = rowY.current[id];
+      if (top == null) {
+        if ((tries += 1) < 4) timer = setTimeout(go, 80);
+        return;
+      }
+      const y = keepInView({ rowTop: top, rowHeight: rowHt.current[id] ?? rowH.current, offset: offset.current, viewport });
+      if (y != null) sheet.current?.scrollTo({ y, animated: true });
+    };
+    timer = setTimeout(go, 60);
+    return () => clearTimeout(timer);
+  });
   /** Every key: the line shows the price so far; a sign at the end is not counted until its number comes. */
   const calcType = (text: string) => {
     const got = calcTyping(text);
@@ -373,6 +407,7 @@ export function BillScreen() {
     const id = live?.id ?? nextLineId('calc');
     calcLive.current = { id, text: calcTermText(got) };
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
+    calcFollow.current = id;
   };
   const calcAdd = (text: string): boolean => {
     const got = calcTerm(text);
@@ -381,6 +416,7 @@ export function BillScreen() {
     calcLive.current = null;
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
     setCalcTerms((ts) => [...ts, { id, text }]);
+    calcFollow.current = id;
     return true;
   };
   /** The keypad put away with an item half typed: it stays on the bill as it is. */
@@ -710,7 +746,9 @@ export function BillScreen() {
   // Paid ahead: that much comes off today's lines, so "paid in full" is the rest (advanceFor).
   const advance = shop.customer && !shop.quotationMode ? advanceFor(walkIn, shop.cartTotal) : 0;
   const toPay = round2(shop.cartTotal - advance);
-  const paidCheck = parsePaid(paid, toPay);
+  // A regular customer's bill goes on their balance unless something is typed (build 105): blank is
+  // nothing paid. Walk-in bills (no box) stay paid in full.
+  const paidCheck = parsePaid(paid, shop.customer && !shop.quotationMode ? 0 : toPay);
   const paidValid = paidCheck.ok;
   const paidAmount = paidCheck.ok ? paidCheck.value : toPay;
   // Deliberately unchanged: customer.balance + cartTotal is already carried + today, so this
@@ -1124,6 +1162,15 @@ export function BillScreen() {
           accessibilityLabel={t('calc.bill')}
         >
           <Text style={[styles.tabNewText, calcOn && styles.modeOptTextOn]}>{'🧮 ' + t('calc.bill')}</Text>
+        </Pressable>
+        {/* The camera as a barcode scanner (build 105): items, or a customer's QR card. */}
+        <Pressable
+          onPress={() => setCamOpen(true)}
+          style={styles.tabNew}
+          accessibilityRole="button"
+          accessibilityLabel={t('cam.scan')}
+        >
+          <Text style={styles.tabNewText}>{'📷 ' + t('cam.scan')}</Text>
         </Pressable>
         {/* How new lines start on this tablet: writing or typing. Kept on the device. */}
         <View style={styles.modeSwitch} accessibilityRole="radiogroup" accessibilityLabel={t('bill.newLines')}>
@@ -1748,15 +1795,14 @@ export function BillScreen() {
         {shop.editing ? (
           <View style={{ marginBottom: 8 }}>
             <Text style={styles.payLabel}>{t('bill.editing', { no: shop.editing.no })}</Text>
-            {/* The bill's date, for one written on the wrong day or entered late. */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-              <Text style={[styles.payLabel, { fontWeight: '700' }]}>{t('bill.editDate')}</Text>
-              <TextInput
-                style={[styles.slipPrice, { flex: 1, maxWidth: 220, textAlign: 'left' }]}
+            {/* The bill's date, for one written on the wrong day or entered late: a calendar
+                and a clock (build 105). */}
+            <View style={{ marginTop: 6 }}>
+              <DateTimeField
+                label={t('bill.editDate')}
                 value={shop.editing.dateText ?? dayInput(new Date(shop.editing.at))}
-                placeholder="21/11/2026 16:30"
-                placeholderTextColor={C.faint}
-                onChangeText={(text) => shop.setEditDate(text)}
+                t={t}
+                onChange={(text) => shop.setEditDate(text)}
               />
             </View>
             {!editedBillDate(shop.editing.at, shop.editing.dateText).ok ? (
@@ -1777,13 +1823,19 @@ export function BillScreen() {
                   style={styles.payInput}
                   keyboardType="decimal-pad"
                   value={paid}
-                  placeholder={t('bill.paidPlaceholder', { amount: money(toPay) })}
+                  placeholder={t('bill.paidNone')}
                   placeholderTextColor={C.faint}
                   onChangeText={shop.setPaidInput}
                 />
               </View>
               {/* The settling figure, one tap away. Blank still means today's shopping only,
                   so clearing a debt has to be a thing the shopkeeper does on purpose. */}
+              {/* Today's bill paid, when there is an old balance besides (blank is nothing paid). */}
+              {toPay > 0 && round2(toPay) !== round2(grandTotal) ? (
+                <Pressable style={styles.payAll} onPress={() => shop.setPaidInput(String(toPay))}>
+                  <Text style={styles.payAllText}>{t('bill.payToday', { amount: money(toPay) })}</Text>
+                </Pressable>
+              ) : null}
               {grandTotal > 0 ? (
                 <Pressable style={styles.payAll} onPress={() => shop.setPaidInput(String(grandTotal))}>
                   <Text style={styles.payAllText}>{t('bill.payAll', { amount: money(grandTotal) })}</Text>
@@ -1921,6 +1973,15 @@ export function BillScreen() {
         {preview ? <ReceiptView doc={buildReceipt(preview, shop.settings, shop.receiptLabels)} /> : null}
         <Text style={styles.provisional}>{t('bill.provisional')}</Text>
       </Dialog>
+
+      {/* The camera as a scanner (build 105): each code goes the Bluetooth scanner's way. */}
+      <CameraScan
+        visible={camOpen}
+        onCode={(code) => onScan.current(code)}
+        onClose={() => setCamOpen(false)}
+        note={scanNote}
+        t={t}
+      />
 
       <Dialog
         visible={keysOpen}

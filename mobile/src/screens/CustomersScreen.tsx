@@ -6,7 +6,10 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
+  balanceStep, parseBalance, setBalanceAt, buildCustomerCard,
 } from '@shridhar/shared';
+import { ReceiptView } from '../components/ReceiptView';
+import { DateTimeField } from '../components/DateTimeField';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
 import { ScriptField } from '../components/ScriptField';
@@ -44,8 +47,11 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       aliases: string; town: string;
     } | null>(null);
   /** The "Receive payment" form, open for the customer being looked at. */
-  /** Money received, or (build 101) an old balance they already owe. */
-  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; old?: boolean } | null>(null);
+  /**
+   * Money received, or (build 105) "Update balance": `amount` is then what they owe in all on that
+   * day, and the difference is recorded.
+   */
+  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; set?: boolean } | null>(null);
   const [paying, setPaying] = useState(false);
   /** A payment's slip (build 102): printed or shared, straight after it is taken or from the list. */
   const [slip, setSlip] = useState<{ payment: Payment; saved: boolean; done: string | null; error: string | null } | null>(null);
@@ -174,6 +180,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
 
   const receive = async () => {
     if (!open || !pay) return;
+    if (pay.set) { await updateBalance(); return; }
     const amount = Number(pay.amount.replace(/[^\d.]/g, ''));
     if (!Number.isFinite(amount) || amount <= 0) {
       setPay({ ...pay, error: t('pay.enterAmount') });
@@ -186,13 +193,48 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     }
     setPaying(true);
     try {
-      let taken: Payment | null = null;
-      if (pay.old) await api.addOldBalance(open.customer.id, { amount, at, note: pay.note.trim() });
-      else taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
+      const taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
       // Money taken: its slip, ready to print or share for the customer standing there.
-      if (taken) setSlip({ payment: taken, saved: true, done: null, error: null });
+      setSlip({ payment: taken, saved: true, done: null, error: null });
+      await load();
+    } catch (e) {
+      setPay({ ...pay, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  /*
+   * "Update balance" (build 105): what the book will do, worked out from the bills and payments on
+   * screen; the server works it out again from all of them when it is saved.
+   */
+  const balancePreview = (() => {
+    if (!open || !pay?.set) return null;
+    const target = parseBalance(pay.amount);
+    const at = parseLocalInput(pay.when);
+    if (!at) return null;
+    const step = balanceStep(open.customer.balance, open.bills, open.payments ?? [], setBalanceAt(at), target ?? 0);
+    return { ...step, target };
+  })();
+  const updateBalance = async () => {
+    if (!open || !pay) return;
+    const target = parseBalance(pay.amount);
+    if (target == null) { setPay({ ...pay, error: t('pay.enterBalance') }); return; }
+    const at = parseLocalInput(pay.when);
+    if (!at) { setPay({ ...pay, error: t('pay.badWhen') }); return; }
+    setPaying(true);
+    try {
+      const done = await api.setBalance(open.customer.id, {
+        balance: target, at, note: pay.note.trim() || t('pay.setNote', { amount: money(target) }),
+      });
+      setPay(null);
+      setOpen(await api.getCustomer(open.customer.id));
+      // Down: money they paid, with its slip like any payment. Up: just the row and the balance.
+      if (done.payment && done.payment.kind !== 'oldBalance') {
+        setSlip({ payment: done.payment, saved: true, done: null, error: null });
+      }
       await load();
     } catch (e) {
       setPay({ ...pay, error: e instanceof Error ? e.message : String(e) });
@@ -224,7 +266,18 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   };
 
   // Another customer (or none): the slip on show belonged to the last one.
-  useEffect(() => { setSlip(null); }, [open?.customer.id]);
+  useEffect(() => { setSlip(null); setCard(null); }, [open?.customer.id]);
+  /** The customer's QR card (build 105), on show to print or share. */
+  const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
+  const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
+    setCard({ done: null, error: null });
+    try {
+      await job();
+      if (done) setCard((c) => (c ? { ...c, done } : c));
+    } catch (e) {
+      setCard((c) => (c ? { ...c, error: failed + ': ' + (e instanceof Error ? e.message : String(e)) } : c));
+    }
+  };
 
   /** A payment's slip, with the open customer's balance as the book has it now. */
   const slipOf = (p: Payment): PaymentSlip => ({
@@ -575,10 +628,12 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             />
             <View style={{ height: 6 }} />
             <Button
-              label={t('pay.oldAdd')}
+              label={t('pay.setAdd')}
               tone="plain"
-              onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null, old: true })}
+              onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null, set: true })}
             />
+            <View style={{ height: 6 }} />
+            <Button label={'▦ ' + t('cs.qr')} tone="plain" onPress={() => setCard({ done: null, error: null })} />
             <View style={{ height: 6 }} />
 
             {/* Money received with no bill, newest first, each with its time and remarks. */}
@@ -654,13 +709,13 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       {/* A sibling, never nested, like the bill above. */}
       <Dialog
         visible={pay != null}
-        title={pay?.old ? t('pay.oldTitle') : t('pay.receive')}
+        title={pay?.set ? t('pay.setAdd') : t('pay.receive')}
         onClose={() => setPay(null)}
         footer={
           <>
             <Button label={t('common.cancel')} tone="plain" onPress={() => setPay(null)} style={{ flex: 1 }} />
             <Button
-              label={pay?.old ? t('pay.oldSave') : t('pay.save')}
+              label={pay?.set ? t('pay.setSave') : t('pay.save')}
               disabled={paying}
               onPress={() => void receive()}
               style={{ flex: 1 }}
@@ -671,23 +726,72 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
         {pay ? (
           <View>
             {pay.error ? <ErrorText>{pay.error}</ErrorText> : null}
-            {pay.old ? <Text style={styles.small}>{t('pay.oldHint')}</Text> : null}
+            {pay.set ? <Text style={styles.small}>{t('pay.setHint')}</Text> : null}
             <Field
-              label={t('pay.amount')}
+              label={pay.set ? t('pay.setAmount') : t('pay.amount')}
               value={pay.amount}
-              keyboardType="decimal-pad"
-              onChangeText={(amount) => setPay((p) => (p ? { ...p, amount } : p))}
+              keyboardType={pay.set ? 'numbers-and-punctuation' : 'decimal-pad'}
+              onChangeText={(amount) => setPay((p) => (p ? { ...p, amount, error: null } : p))}
             />
-            <Field
+            {/* A calendar and a clock (build 105), not a box to type the date into. */}
+            <DateTimeField
               label={t('pay.when')}
               value={pay.when}
-              onChangeText={(when) => setPay((p) => (p ? { ...p, when } : p))}
+              t={t}
+              onChange={(when) => setPay((p) => (p ? { ...p, when, error: null } : p))}
             />
+            {balancePreview ? (
+              <Notice>
+                {t('pay.setWas', { amount: money(balancePreview.before) })}
+                {balancePreview.target == null ? '' : ' · '}
+                {balancePreview.target == null ? ''
+                  : balancePreview.change > 0 ? t('pay.setAdds', { amount: money(balancePreview.change) })
+                  : balancePreview.change < 0 ? t('pay.setPays', { amount: money(-balancePreview.change) })
+                  : t('pay.setSame')}
+              </Notice>
+            ) : null}
             <Field
               label={t('pay.note')}
               value={pay.note}
               onChangeText={(note) => setPay((p) => (p ? { ...p, note } : p))}
             />
+          </View>
+        ) : null}
+      </Dialog>
+
+      {/* The customer's QR card (build 105), a sibling like the rest: print it once, or share it. */}
+      <Dialog
+        visible={card != null && open != null}
+        title={t('cs.qr')}
+        onClose={() => setCard(null)}
+        footer={
+          <>
+            <Button label={t('common.close')} tone="plain" onPress={() => setCard(null)} style={{ flex: 1 }} />
+            <Button
+              label={t('hist.share')}
+              tone="plain"
+              disabled={printer.busy}
+              onPress={() => { if (open) void cardDo(() => printer.shareCard(open.customer, shop.settings), t('pay.couldNotShare')); }}
+              style={{ flex: 1 }}
+            />
+            <Button
+              label={printer.busy ? t('hist.printing') : t('cs.qrPrint')}
+              disabled={printer.busy}
+              onPress={() => {
+                if (open) void cardDo(() => printer.printCard(open.customer, shop.settings), t('hist.couldNotPrint'), t('cs.qrPrinted'));
+              }}
+              style={{ flex: 1.3 }}
+            />
+          </>
+        }
+      >
+        {card && open ? (
+          <View style={{ alignItems: 'center' }}>
+            <Text style={styles.small}>{t('cs.qrHint')}</Text>
+            {card.error ? <ErrorText>{card.error}</ErrorText> : null}
+            {card.done ? <Notice>{card.done}</Notice> : null}
+            <View style={{ height: 8 }} />
+            <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, shop.receiptLabels)} width={280} />
           </View>
         ) : null}
       </Dialog>

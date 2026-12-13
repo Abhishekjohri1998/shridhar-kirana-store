@@ -118,6 +118,21 @@ export function ReceiptView({
         {doc.rows.map((row, i) => {
           if (row.t === 'space') return <div key={i} style={{ height: dots(row.h) }} />;
           if (row.t === 'sep') return <div key={i} className="r-sep" />;
+          if (row.t === 'qr') {
+            const n = row.bits.length;
+            let d = '';
+            row.bits.forEach((bits, r) => {
+              for (let c = 0; c < bits.length; c++) if (bits[c] === '1') d += 'M' + c + ' ' + r + 'h1v1h-1z';
+            });
+            return (
+              <div key={i} style={{ padding: dots(row.quiet * row.dot) + ' 0', display: 'flex', justifyContent: 'center' }}>
+                <svg viewBox={'0 0 ' + n + ' ' + n} shapeRendering="crispEdges"
+                  style={{ width: dots(n * row.dot), height: dots(n * row.dot), display: 'block' }}>
+                  <path d={d} fill="#000" />
+                </svg>
+              </div>
+            );
+          }
 
           if (row.t === 'center') {
             return (

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
-  billPdfName, billPdfPages, buildPaymentReceipt, buildReceipt, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
+  billPdfName, billPdfPages, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
   printSpeedOf, whatsappNumber,
   type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
@@ -45,6 +45,10 @@ type PrintApi = {
   sharePayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
   /** The payment slip's picture into the customer's WhatsApp chat; the share sheet without WhatsApp. */
   whatsappPayment: (slip: PaymentSlip, settings: Settings, number: string) => Promise<void>;
+  /** A customer's QR card (build 105) on the receipt printer. */
+  printCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  /** The customer's QR card as a picture, to share. */
+  shareCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
   /** Whether the chosen printer is connected, checked every little while. */
   printerState: PrinterState;
   /** The chip's tap: connect now (or check again). */
@@ -52,6 +56,9 @@ type PrintApi = {
   /** Barcode labels from the Stock tab, on the receipt printer. */
   printLabels: (labels: BarcodeLabel[], copies: number) => Promise<void>;
 };
+
+/** Who a QR card is for. */
+type CardCustomer = { id: string; name: string; nameKn?: string; phone?: string };
 
 const Ctx = createContext<PrintApi | null>(null);
 
@@ -150,6 +157,11 @@ export function PrintProvider({ children }: { children: ReactNode }) {
 
   const printPayment = useCallback(
     (slip: PaymentSlip, settings: Settings) => printDoc(buildPaymentReceipt(slip, settings, shop.receiptLabels), settings),
+    [printDoc, shop],
+  );
+
+  const printCard = useCallback(
+    (customer: CardCustomer, settings: Settings) => printDoc(buildCustomerCard(customer, settings, shop.receiptLabels), settings),
     [printDoc, shop],
   );
 
@@ -287,6 +299,27 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     [busy, shop, writeSlipPicture],
   );
 
+  /** The customer's card as a picture, through the share sheet (WhatsApp, Bluetooth, Files...). */
+  const shareCard = useCallback(
+    async (customer: CardCustomer, settings: Settings) => {
+      if (busy) throw new PrinterError(shop.t('bill.printing'));
+      setBusy(true);
+      try {
+        if (!(await Sharing.isAvailableAsync())) throw new PrinterError(shop.t('hist.cannotShare'));
+        const picture = await raster.current?.imageOf(buildCustomerCard(customer, settings, shop.receiptLabels));
+        if (!picture) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
+        const file = FileSystem.cacheDirectory + customerCardName(customer);
+        await FileSystem.writeAsStringAsync(file, picture.image.replace(/^data:image\/png;base64,/, ''), {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        await Sharing.shareAsync(file, { mimeType: 'image/png', dialogTitle: shop.t('cs.qr'), UTI: 'public.png' });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, shop],
+  );
+
   const whatsappPayment = useCallback(
     async (slip: PaymentSlip, settings: Settings, number: string) => {
       if (busy) throw new PrinterError(shop.t('bill.printing'));
@@ -327,11 +360,13 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       printPayment,
       sharePayment,
       whatsappPayment,
+      printCard,
+      shareCard,
       printerState,
       connectNow,
       printLabels,
     }),
-    [busy, printer, choosePrinter, printBill, shareBill, whatsappBill, printPayment, sharePayment, whatsappPayment,
+    [busy, printer, choosePrinter, printBill, shareBill, whatsappBill, printPayment, sharePayment, whatsappPayment, printCard, shareCard,
       printerState, connectNow, printLabels],
   );
 

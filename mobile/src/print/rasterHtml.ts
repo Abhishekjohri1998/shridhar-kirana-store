@@ -168,6 +168,14 @@ export const RASTER_SCRIPT = `
 
         if (row.t === 'sep') { y += 6; ops.push({ op: 'dash', y: y }); y += 10; continue; }
 
+        if (row.t === 'qr') {
+          var qside = row.bits.length * row.dot;
+          y += row.quiet * row.dot;
+          ops.push({ op: 'qr', bits: row.bits, x: Math.round((W - qside) / 2), y: y, dot: row.dot });
+          y += qside + row.quiet * row.dot;
+          continue;
+        }
+
         if (row.t === 'center') {
           var cs = row.size || 22;
           var cl = wrap(row.text, cs, !!row.bold, W - 2 * PAD);
@@ -300,6 +308,12 @@ export const RASTER_SCRIPT = `
           for (var x = PAD; x < W - PAD; x += 8) ctx.fillRect(x, o.y, 4, 2);
         } else if (o.op === 'ink') {
           drawInk(ctx, o.ink, o.x, o.y, o.scale, o.originY, INK_S);
+        } else if (o.op === 'qr') {
+          for (var qr = 0; qr < o.bits.length; qr++) {
+            for (var qc = 0; qc < o.bits[qr].length; qc++) {
+              if (o.bits[qr].charAt(qc) === '1') ctx.fillRect(o.x + qc * o.dot, o.y + qr * o.dot, o.dot, o.dot);
+            }
+          }
         } else {
           ctx.font = font(o.size, o.bold);
           ctx.textAlign = o.align;

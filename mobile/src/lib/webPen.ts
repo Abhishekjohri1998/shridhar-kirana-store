@@ -40,3 +40,26 @@ export function onWebPenChange(fn: () => void): () => void {
   const sub = DeviceEventEmitter.addListener(EVENT, fn);
   return () => sub.remove();
 }
+
+/*
+ * The app's own writing strip over the Stock tab (builds 101-104), off from build 105: it sat above
+ * the keyboard whenever a stock box was in use, and the box itself went out of sight. The page now
+ * keeps the box in use above the keyboard instead. The switch brings the strip back, for the pen.
+ */
+const STRIP_KEY = 'shridhar.penStrip';
+const STRIP_EVENT = 'shridhar.penStripChanged';
+
+export async function readPenStrip(): Promise<boolean> {
+  try { return (await AsyncStorage.getItem(STRIP_KEY)) === '1'; } catch { return false; }
+}
+
+export async function setPenStrip(on: boolean): Promise<void> {
+  try { await AsyncStorage.setItem(STRIP_KEY, on ? '1' : '0'); } catch { /* kept for this run only */ }
+  DeviceEventEmitter.emit(STRIP_EVENT, on);
+}
+
+/** The Stock window listens. Returns the unsubscribe. */
+export function onPenStripChange(fn: (on: boolean) => void): () => void {
+  const sub = DeviceEventEmitter.addListener(STRIP_EVENT, fn);
+  return () => sub.remove();
+}

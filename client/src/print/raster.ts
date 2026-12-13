@@ -23,7 +23,8 @@ function lineHeight(size: number): number {
 type Op =
   | { op: 'text'; text: string; x: number; y: number; size: number; bold: boolean; align: CanvasTextAlign }
   | { op: 'ink'; ink: Ink; x: number; y: number; scale: number; originY: number }
-  | { op: 'dash'; y: number };
+  | { op: 'dash'; y: number }
+  | { op: 'qr'; bits: string[]; x: number; y: number; dot: number };
 
 function wrap(meas: CanvasRenderingContext2D, text: string, size: number, bold: boolean, maxW: number): string[] {
   meas.font = font(size, bold);
@@ -149,6 +150,14 @@ function draw(doc: ReceiptDoc, scale = 1): { canvas: HTMLCanvasElement; raster: 
       y += 6;
       ops.push({ op: 'dash', y });
       y += 10;
+      continue;
+    }
+    if (row.t === 'qr') {
+      // Whole dots, centred: the phone's rasteriser does exactly this (rastertest).
+      const side = row.bits.length * row.dot;
+      y += row.quiet * row.dot;
+      ops.push({ op: 'qr', bits: row.bits, x: Math.round((W - side) / 2), y, dot: row.dot });
+      y += side + row.quiet * row.dot;
       continue;
     }
     if (row.t === 'center') {
@@ -279,6 +288,13 @@ function draw(doc: ReceiptDoc, scale = 1): { canvas: HTMLCanvasElement; raster: 
       for (let x = PAD; x < W - PAD; x += 8) ctx.fillRect(x, op.y, 4, 2);
     } else if (op.op === 'ink') {
       drawInk(ctx, op.ink, op.x, op.y, op.scale, op.originY);
+    } else if (op.op === 'qr') {
+      for (let r = 0; r < op.bits.length; r++) {
+        const bits = op.bits[r] ?? '';
+        for (let c = 0; c < bits.length; c++) {
+          if (bits[c] === '1') ctx.fillRect(op.x + c * op.dot, op.y + r * op.dot, op.dot, op.dot);
+        }
+      }
     } else {
       ctx.font = font(op.size, op.bold);
       ctx.textAlign = op.align;

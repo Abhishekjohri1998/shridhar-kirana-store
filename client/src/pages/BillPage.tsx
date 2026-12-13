@@ -17,14 +17,14 @@ import {
   roundedLineAmount, roundLines,
   lineName,
   slipTailPadding,
-  carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
+  carriedBalance, advanceFor, dayInput, editedBillDate, localInput, parseDayInput, customerIdFromScan, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
   dateStamp,
   type Bill,
   type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, lineMoveFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
   rateText, unitMenuStart, unitMenuStep, matchedLabel, calcBus,
-  CALC_BILL_KEY, calcTerm, calcTermText, calcTyping, nextLineId,
+  calcTerm, calcTermText, calcTyping, nextLineId,
 } from '@shridhar/shared';
 import { CalcPad } from '../components/CalcPad';
 import { useNavigate } from 'react-router-dom';
@@ -104,16 +104,12 @@ export function BillPage() {
   }, [shop.activeDraftId]);
   const [preview, setPreview] = useState<Bill | null>(null);
   /*
-   * Calculator billing (build 102): a keypad, each + one item. Kept on this computer. The items it
-   * put on are remembered by line id, so C can take the last one back.
+   * Calculator billing (build 102): a keypad, each + one item. On for the bill it was turned on for
+   * (build 105), not the computer. The items it put on are remembered by line id, so C can take
+   * the last one back.
    */
-  const [calcOn, setCalcOnState] = useState(() => {
-    try { return localStorage.getItem(CALC_BILL_KEY) === '1'; } catch { return false; }
-  });
-  const setCalcOn = (on: boolean) => {
-    setCalcOnState(on);
-    try { localStorage.setItem(CALC_BILL_KEY, on ? '1' : '0'); } catch { /* this visit only */ }
-  };
+  const calcOn = shop.calcOn;
+  const setCalcOn = shop.setCalcOn;
   const [calcTerms, setCalcTerms] = useState<{ id: string; text: string }[]>([]);
   useEffect(() => {
     setCalcTerms((ts) => {
@@ -141,6 +137,14 @@ export function BillPage() {
     calcLive.current = null;
     setCalcPadKey((n) => n + 1);
   }, [shop.activeDraftId]);
+  /* The keypad's item stays in sight (build 105), after the render that has its row. */
+  const calcFollow = useRef<string | null>(null);
+  useEffect(() => {
+    const id = calcFollow.current;
+    if (!id) return;
+    calcFollow.current = null;
+    rows.current[id]?.scrollIntoView({ block: 'nearest' });
+  });
   /** Every key: the line shows the price so far; a sign at the end is not counted until its number comes. */
   const calcType = (text: string) => {
     const got = calcTyping(text);
@@ -153,6 +157,7 @@ export function BillPage() {
     const id = live?.id ?? nextLineId('calc');
     calcLive.current = { id, text: calcTermText(got) };
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
+    calcFollow.current = id;
   };
   const calcAdd = (text: string): boolean => {
     const got = calcTerm(text);
@@ -161,6 +166,7 @@ export function BillPage() {
     calcLive.current = null;
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
     setCalcTerms((ts) => [...ts, { id, text }]);
+    calcFollow.current = id;
     return true;
   };
   /** The keypad put away with an item half typed: it stays on the bill as it is. */
@@ -203,6 +209,18 @@ export function BillPage() {
     return () => clearTimeout(timer);
   }, [scanNote]);
   const onScan = async (code: string) => {
+    // A customer's QR card (build 105): them on this bill, not an item.
+    const who = customerIdFromScan(code);
+    if (who) {
+      try {
+        const got = await api.getCustomer(who);
+        shop.setCustomer(got.customer);
+        setScanNote({ text: t('bill.scanCustomer', { name: customerName(got.customer, shop.lang) || got.customer.phone }) });
+      } catch {
+        setScanNote({ text: t('bill.scanNoCustomer'), bad: true });
+      }
+      return;
+    }
     const got = shop.stockOn ? await api.stockBarcode(code) : ({ kind: 'off' } as const);
     if (got.kind === 'unknown') {
       setScanNote({ text: t('bill.scanUnknown', { code }), bad: true });
@@ -489,7 +507,9 @@ export function BillPage() {
   // Paid ahead: that much comes off today's lines, so "paid in full" is the rest (advanceFor).
   const advance = shop.customer && !shop.quotationMode ? advanceFor(walkIn, shop.cartTotal) : 0;
   const toPay = round2(shop.cartTotal - advance);
-  const paidCheck = parsePaid(paid, toPay);
+  // A regular customer's bill goes on their balance unless something is typed (build 105): blank is
+  // nothing paid. Walk-in bills (no box) stay paid in full.
+  const paidCheck = parsePaid(paid, shop.customer && !shop.quotationMode ? 0 : toPay);
   const paidValid = paidCheck.ok;
   const paidAmount = paidCheck.ok ? paidCheck.value : toPay;
   // Deliberately unchanged: customer.balance + cartTotal is already carried + today, so this is
@@ -872,7 +892,7 @@ export function BillPage() {
   }, []);
 
   return (
-    <div className="bill-layout">
+    <div className={'bill-layout' + (calcOn ? ' calc-on' : '')}>
       {/* One tab per bill in progress. A second customer in a hurry no longer means making them
           wait or throwing the slip away -- park this one, serve them, come back. */}
       <div className="bill-tabs" role="tablist">
@@ -1442,11 +1462,14 @@ export function BillPage() {
             {/* The bill's date, for one written on the wrong day or entered late. */}
             <label className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center' }}>
               <span style={{ fontWeight: 700 }}>{t('bill.editDate')}</span>
+              {/* The browser's own calendar and clock (build 105). */}
               <input
                 className="input"
-                style={{ maxWidth: 210 }}
-                value={shop.editing.dateText ?? dayInput(new Date(shop.editing.at))}
-                placeholder="21/11/2026 16:30"
+                type="datetime-local"
+                style={{ maxWidth: 240 }}
+                value={localInput(new Date(parseDayInput(shop.editing.dateText ?? '', shop.editing.at) ?? shop.editing.at)).replace(' ', 'T')}
+                max={localInput(new Date(Date.now() + 5 * 60_000)).replace(' ', 'T')}
+                title={dayInput(new Date(shop.editing.at))}
                 onChange={(e) => shop.setEditDate(e.target.value)}
               />
             </label>
@@ -1470,7 +1493,7 @@ export function BillPage() {
                   inputMode="decimal"
                   value={paid}
                   onChange={(e) => shop.setPaidInput(e.target.value)}
-                  placeholder={t('bill.paidPlaceholder', { amount: money(toPay) })}
+                  placeholder={t('bill.paidNone')}
                 />
                 {/* Cash is counted out in notes, so it can be typed as one: 100+50+20. */}
                 {looksLikeSum(paid) && evaluateAmount(paid) != null ? (
@@ -1479,6 +1502,12 @@ export function BillPage() {
               </label>
               {/* The settling figure, one click away. Blank still means today's shopping only,
                   so clearing a debt has to be a thing the shopkeeper does on purpose. */}
+              {/* Today's bill paid, when there is an old balance besides (blank is nothing paid). */}
+              {toPay > 0 && round2(toPay) !== round2(grandTotal) ? (
+                <button type="button" className="pay-all" onClick={() => shop.setPaidInput(String(toPay))}>
+                  {t('bill.payToday', { amount: money(toPay) })}
+                </button>
+              ) : null}
               {grandTotal > 0 ? (
                 <button
                   type="button"

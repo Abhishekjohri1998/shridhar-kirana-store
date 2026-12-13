@@ -45,6 +45,8 @@ export type ReceiptLabels = {
   payTitle: string;
   received: string;
   balanceNow: string;
+  /** A customer's QR card (build 105): its heading. */
+  custCard: string;
 };
 
 export const EN_RECEIPT_LABELS: ReceiptLabels = {
@@ -72,4 +74,5 @@ export const EN_RECEIPT_LABELS: ReceiptLabels = {
   payTitle: 'PAYMENT RECEIPT',
   received: 'Received',
   balanceNow: 'Balance now',
+  custCard: 'CUSTOMER CARD',
 };

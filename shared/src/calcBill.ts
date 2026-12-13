@@ -6,9 +6,6 @@ import { evaluateCalc } from './calc';
  * lines: 56, 23, and 2 each for 3 of them.
  */
 
-/** Where this device remembers whether the bill screen shows the keypad. */
-export const CALC_BILL_KEY = 'shridhar.calcBill';
-
 /** One item of a calculator bill: its rate and how many. */
 export type CalcLine = { rate: number; qty: number };
 

@@ -31,3 +31,5 @@ export * from './reconnect';
 export * from './scan';
 export * from './customerFilters';
 export * from './billPdf';
+export * from './balance';
+export * from './qr';

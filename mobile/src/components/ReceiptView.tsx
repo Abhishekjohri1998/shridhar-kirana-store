@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { GIVEN_MARK, INK_GUTTER, INK_STROKE_DOTS, RASTER, type ReceiptDoc } from '@shridhar/shared';
+import Svg, { Path } from 'react-native-svg';
 import { InkView } from './InkView';
 import { C } from '../theme';
 
@@ -18,6 +19,20 @@ export function ReceiptView({ doc, width = 300 }: { doc: ReceiptDoc; width?: num
       {doc.rows.map((row, i) => {
         if (row.t === 'space') return <View key={i} style={{ height: px(row.h) }} />;
         if (row.t === 'sep') return <View key={i} style={styles.sep} />;
+        if (row.t === 'qr') {
+          const n = row.bits.length;
+          let d = '';
+          row.bits.forEach((bits, r) => {
+            for (let c = 0; c < bits.length; c++) if (bits[c] === '1') d += 'M' + c + ' ' + r + 'h1v1h-1z';
+          });
+          return (
+            <View key={i} style={{ alignItems: 'center', paddingVertical: px(row.quiet * row.dot) }}>
+              <Svg width={px(n * row.dot)} height={px(n * row.dot)} viewBox={'0 0 ' + n + ' ' + n}>
+                <Path d={d} fill="#000" />
+              </Svg>
+            </View>
+          );
+        }
 
         if (row.t === 'center') {
           const size = px(row.size ?? 22);

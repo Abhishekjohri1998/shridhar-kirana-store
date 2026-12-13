@@ -40,7 +40,8 @@ function textsOf(row: Row): Array<string | undefined> {
  * image path.
  */
 export function canPrintAsText(doc: ReceiptDoc): boolean {
-  return doc.rows.every((r) => r.t !== 'ink' && textsOf(r).every(printable));
+  // A QR code is a picture: a slip with one goes out as an image (build 105).
+  return doc.rows.every((r) => r.t !== 'ink' && r.t !== 'qr' && textsOf(r).every(printable));
 }
 
 /** Words of `text` packed into lines of at most `cols`, breaking a word only when it alone is longer. */

@@ -6,6 +6,9 @@ import type { BillLine, KnownRate, PriceMemory, StockItem, StockUnit } from '@sh
 import { api } from './api';
 import { useShop } from './useShop';
 
+/** How many suggestions are asked for: enough for every item in a group (build 105). */
+const SUGGEST_LIMIT = 40;
+
 /** How long Enter waits for a slow stock before moving on; its answer fills the line when it comes. */
 const ENTER_WAIT_MS = 1500;
 
@@ -57,9 +60,10 @@ export function useStockSuggest() {
     let alive = true;
     const timer = setTimeout(() => {
       const listOf = (r: { items?: StockItem[] }) => (Array.isArray(r.items) ? r.items : []);
-      api.stockItems(q)
+      // Room for a whole group (build 105): stock lists every item in it when a group's name is typed.
+      api.stockItems(q, SUGGEST_LIMIT)
         // Nothing for the name alone: what was typed, whole, in case the number is the name.
-        .then(async (r) => (listOf(r).length || q === whole ? listOf(r) : listOf(await api.stockItems(whole))))
+        .then(async (r) => (listOf(r).length || q === whole ? listOf(r) : listOf(await api.stockItems(whole, SUGGEST_LIMIT))))
         .then((list) => { if (alive) setItems(list); })
         .catch(() => { if (alive) setItems([]); });
     }, 250);

@@ -30,6 +30,11 @@ export type Draft = {
   /** Item descriptions left off the customer's copy (Bill.hideNames). Absent on older drafts. */
   hideNames?: boolean;
   /**
+   * This bill is being written on the calculator keypad (build 105). It belongs to the bill, not
+   * the device: other tabs, and the next bill once this one is saved or cleared, start without it.
+   */
+  calc?: boolean;
+  /**
    * What the stock app knows this bill by while it is being written.
    *
    * Not `id`: that names the tab, and a tab that is cleared or printed keeps its id and starts a
@@ -120,6 +125,7 @@ export function reviveDraft(raw: Draft): Draft {
     draftId: typeof raw.draftId === 'string' && raw.draftId ? raw.draftId : newDraftId(),
     givenAt: raw.givenAt && typeof raw.givenAt === 'object' ? raw.givenAt : {},
     kind: raw.kind === 'quotation' ? 'quotation' : undefined,
+    calc: raw.calc === true ? true : undefined,
     fromQuotation: typeof raw.fromQuotation === 'number' && raw.fromQuotation > 0 ? raw.fromQuotation : undefined,
     editsQuotation: raw.kind === 'quotation' && typeof raw.editsQuotation === 'number' && raw.editsQuotation > 0 ? raw.editsQuotation : undefined,
     editsBill: raw.editsBill && typeof raw.editsBill.no === 'number' && raw.editsBill.no > 0 ? raw.editsBill : undefined,

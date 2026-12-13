@@ -6,6 +6,7 @@ import { inkMaxWidth, paperProfile } from './paper';
 import { EN_RECEIPT_LABELS, type ReceiptLabels } from './receiptLabels';
 import { lineName, pickLang } from './i18n';
 import { printedUnit } from './stock';
+import { QR_QUIET, customerQrText, qrBits, qrDot } from './qr';
 
 /** Kept for the 58mm default; the live width now comes from the shop's paper setting. */
 export const PAPER_WIDTH = 384;
@@ -164,7 +165,12 @@ export type Row =
       given?: boolean;
     }
   | { t: 'sep' }
-  | { t: 'space'; h: number };
+  | { t: 'space'; h: number }
+  /**
+   * A QR code, centred (build 105): `bits` one string per row of modules, '1' dark; each module
+   * `dot` dots square, with `quiet` light modules above and below it.
+   */
+  | { t: 'qr'; bits: string[]; dot: number; quiet: number };
 
 export type ReceiptDoc = { width: number; rows: Row[] };
 
@@ -417,6 +423,40 @@ export function buildPaymentReceipt(
     { t: 'space', h: 4 },
   );
   return { width: paperProfile(settings.paper).dots, rows };
+}
+
+/**
+ * A customer's card (build 105): their QR code, which puts them on a bill when it is scanned at the
+ * counter, with their name and phone under it. Printed once and kept, or shared to their phone.
+ */
+export function buildCustomerCard(
+  customer: { id: string; name: string; nameKn?: string; phone?: string },
+  settings: Settings,
+  labels: ReceiptLabels = EN_RECEIPT_LABELS,
+): ReceiptDoc {
+  const lang = receiptLangOf(settings);
+  const width = paperProfile(settings.paper).dots;
+  const bits = qrBits(customerQrText(customer.id));
+  const rows: Row[] = shopHeaderRows(settings, labels, lang);
+  rows.push(
+    { t: 'space', h: 4 },
+    { t: 'center', text: labels.custCard, size: 24, bold: true },
+    { t: 'qr', bits, dot: qrDot(width, bits.length), quiet: QR_QUIET },
+    { t: 'center', text: pickLang(customer.name, customer.nameKn, lang), size: 28, bold: true },
+  );
+  if (customer.phone) rows.push({ t: 'center', text: customer.phone, size: 22 });
+  rows.push(
+    { t: 'sep' },
+    { t: 'space', h: 3 },
+    { t: 'center', text: pickLang(settings.footer, settings.footerKn, lang), size: 22 },
+    { t: 'space', h: 4 },
+  );
+  return { width, rows };
+}
+
+/** The file a shared customer card is saved as. */
+export function customerCardName(customer: { id: string }): string {
+  return 'customer-' + (customer.id.replace(/[^0-9A-Za-z-]+/g, '') || 'card') + '.png';
 }
 
 /** The file a shared payment slip is saved as: payment-2026-12-09-500.png. */

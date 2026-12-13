@@ -206,6 +206,9 @@ type Shop = {
   /** Item descriptions left off this bill's printout, preview and shares. */
   hideNames: boolean;
   setHideNames: (value: boolean) => void;
+  /** This bill shows the calculator keypad (build 105): per bill, not per device. */
+  calcOn: boolean;
+  setCalcOn: (on: boolean) => void;
   /**
    * This tab is a quotation (an estimate, not a sale): Save and Print then record a quotation,
    * and commitBill hands back its bill-shaped copy (kind 'quotation') for the printer.
@@ -328,6 +331,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const printBalanceTouched = active.printBalanceTouched;
   const note = active.note;
   const hideNames = active.hideNames === true;
+  const calcOn = active.calc === true;
   const quotationMode = active.kind === 'quotation';
   const fromQuotation = active.fromQuotation ?? null;
   const editing = active.editsBill ?? null;
@@ -373,6 +377,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   );
   const setHideNames = useCallback(
     (value: boolean) => patchActive((d) => ((d.hideNames === true) === value ? d : { ...d, hideNames: value })),
+    [patchActive],
+  );
+  const setCalcOn = useCallback(
+    (on: boolean) => patchActive((d) => ((d.calc === true) === on ? d : { ...d, calc: on ? true : undefined })),
     [patchActive],
   );
   /*
@@ -759,8 +767,9 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     if (full.customer?.id) {
       try { who = (await api.getCustomer(full.customer.id)).customer; } catch { /* removed since */ }
     }
-    // Paid in full stays "in full", so editing the lines moves the payment with them.
-    const inFull = round2(full.paid) === round2(full.total - (full.advance ?? 0));
+    // Paid in full stays "in full", so editing the lines moves the payment with them -- on a walk-in
+    // bill. A customer's blank Paid box means nothing paid (build 105), so theirs keeps its figure.
+    const inFull = !who && round2(full.paid) === round2(full.total - (full.advance ?? 0));
     setParked((prev) => {
       if (prev.list.length >= MAX_PARKED) return prev;
       const fresh: Draft = {
@@ -1267,7 +1276,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart,
       cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
@@ -1281,7 +1290,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
-      paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, setBillHideNames, lang, t, receiptLabels,
+      paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,

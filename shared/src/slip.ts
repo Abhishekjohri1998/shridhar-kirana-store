@@ -34,6 +34,20 @@ export function pageFlip(view: {
 }
 
 /**
+ * How far to scroll so a row shows whole (build 105, the calculator's item): one below the fold
+ * comes up until its foot is at the bottom edge, one above comes down to the top. Null when it
+ * already shows. Not pageFlip: an item put on by the keypad is read at the foot, with the bill
+ * above it, rather than written at the top of a clear page.
+ */
+export function keepInView(view: { rowTop: number; rowHeight: number; offset: number; viewport: number }): number | null {
+  const { rowTop, rowHeight, offset, viewport } = view;
+  if (viewport <= 0 || rowHeight <= 0) return null;
+  if (rowTop < offset) return Math.max(0, rowTop);
+  if (rowTop + rowHeight > offset + viewport) return Math.max(0, Math.round(rowTop + rowHeight - viewport));
+  return null;
+}
+
+/**
  * How much blank slip to leave under the last line.
  *
  * For the newest row to reach the top of the screen there has to be something below it to scroll

@@ -133,7 +133,7 @@ execFileSync(process.execPath, [
   'client/src/print/raster.ts',
   'mobile/src/print/rasterHtml.ts',
   '--outDir', BUILD, '--module', 'commonjs', '--target', 'es2019',
-  '--strict', '--skipLibCheck', '--lib', 'es2019,dom',
+  '--strict', '--esModuleInterop', '--skipLibCheck', '--lib', 'es2019,dom',
 ], { cwd: ROOT, stdio: 'inherit' });
 
 const shared = require(path.join(ROOT, 'shared', 'dist', 'cjs', 'index.js'));
@@ -399,6 +399,42 @@ for (const [label, slip, patch] of [
   let black = 0;
   for (const byte of Buffer.from(web.bits)) for (let bit = 0; bit < 8; bit++) if (byte & (1 << bit)) black++;
   check(label + ': actually drew something', black > 200, black + ' black dots');
+}
+
+console.log('');
+console.log('Customer QR cards (build 105), same dots, every module where it belongs');
+
+for (const [label, patch] of [['a QR card on 58mm', { paper: '58mm' }], ['a QR card in Kannada on 80mm', { paper: '80mm', language: 'kn' }]]) {
+  const settings = {
+    shopName: 'Shridhar Kirani Stores', shopNameKn: 'ಶ್ರೀಧರ್ ಕಿರಾಣಿ ಸ್ಟೋರ್ಸ್', footer: 'Thank you, Visit again!',
+    language: 'en', showRate: false, inactiveAfterDays: 30, ...patch,
+  };
+  const doc = shared.buildCustomerCard({ id: 'p919886012345', name: 'Ramesh', nameKn: 'ರಮೇಶ್', phone: '9886012345' },
+    settings, shared.receiptLabelsFor(settings.language));
+  const web = webRasterize(doc);
+  const phone = phoneRasterize(doc);
+  const sameSize = web.width === phone.width && web.height === phone.height;
+  check(label + ': same size', sameSize, web.width + 'x' + web.height + ' vs ' + phone.width + 'x' + phone.height);
+  if (sameSize) check(label + ': same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
+}
+{
+  // The code alone, so each module's middle can be looked up: dark exactly where the code is.
+  const bits = shared.qrBits(shared.customerQrText('p919886012345'));
+  const dot = 6, quiet = 3, W = 384;
+  const doc = { width: W, rows: [{ t: 'qr', bits, dot, quiet }] };
+  const web = webRasterize(doc);
+  const bpr = Math.ceil(web.width / 8);
+  const x0 = Math.round((W - bits.length * dot) / 2);
+  let wrong = 0;
+  for (let r = 0; r < bits.length; r++) {
+    for (let c = 0; c < bits.length; c++) {
+      const px = x0 + c * dot + 3, py = quiet * dot + r * dot + 3;
+      const black = (web.bits[py * bpr + (px >> 3)] & (0x80 >> (px & 7))) !== 0;
+      if (black !== (bits[r][c] === '1')) wrong++;
+    }
+  }
+  check('every module printed where the code has it', wrong === 0, wrong + ' wrong');
+  check('with a quiet edge above and below', web.height === (bits.length + 2 * quiet) * dot, String(web.height));
 }
 
 /*

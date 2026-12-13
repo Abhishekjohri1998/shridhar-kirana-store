@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, checkGstin, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Quotation } from '@shridhar/shared';
+import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Quotation } from '@shridhar/shared';
 import { issueToken, phoneOf, pinMatches, requireAdmin, requireAuth, roleOf, secretMatches } from './auth';
 import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, writeSafetyBackup } from './backup';
 import { env } from './env';
@@ -404,6 +404,45 @@ api.post('/customers/:id/old-balance', handler(async (req, res) => {
   if (!payment) throw new HttpError(404, 'No such customer');
   const customer = await getRepo().getCustomer(id);
   res.status(201).json({ payment, customer });
+}));
+
+/*
+ * "Update balance" (build 105): what they owe in all on a day. The difference from what the book
+ * had on that day goes in as an old-balance entry (it went up) or a payment (it went down), so it
+ * shows, prints and cancels like those. Worked out here from every bill and payment of theirs, not
+ * from the screen's copy, which holds only the newest hundred and may be stale.
+ */
+const setBalanceBody = z.object({
+  balance: z.coerce.number().finite().min(-10_000_000).max(10_000_000),
+  at: z.string().trim().max(40).optional()
+    .refine((v) => v == null || v === '' || Number.isFinite(Date.parse(v)), { message: 'not a date' }),
+  note: z.string().trim().max(200).optional(),
+});
+api.post('/customers/:id/set-balance', handler(async (req, res) => {
+  const id = z.string().trim().min(1).max(80).parse(req.params.id);
+  const body = setBalanceBody.parse(req.body);
+  const repo = getRepo();
+  const customer = await repo.getCustomer(id);
+  if (!customer) throw new HttpError(404, 'No such customer');
+  const at = setBalanceAt(body.at ? new Date(body.at).toISOString() : new Date().toISOString());
+  const [bills, payments] = await Promise.all([
+    repo.listBills(1_000_000, id, { lite: true }),
+    repo.listPayments(1_000_000, id),
+  ]);
+  const step = balanceStep(customer.balance, bills, payments, at, Math.round(body.balance * 100) / 100);
+  if (step.change === 0) {
+    res.json({ payment: null, customer, before: step.before });
+    return;
+  }
+  const payment = await repo.createPayment(id, {
+    // Up: a payment of minus that much, as an old balance is. Down: money they paid.
+    amount: -step.change,
+    ...(step.change > 0 ? { kind: 'oldBalance' as const } : {}),
+    at,
+    ...(body.note ? { note: body.note } : {}),
+  });
+  if (!payment) throw new HttpError(404, 'No such customer');
+  res.status(201).json({ payment, customer: await repo.getCustomer(id), before: step.before });
 }));
 
 api.post('/customers', handler(async (req, res) => {
@@ -1127,7 +1166,8 @@ api.get('/stock/status', handler(async (_req, res) => {
 
 api.get('/stock/items', handler(async (req, res) => {
   const q = z.string().trim().max(80).default('').parse(req.query.q ?? '');
-  const limit = z.coerce.number().int().min(1).max(20).default(8).parse(req.query.limit ?? 8);
+  // Up to 50 (build 105): a group's name typed ("biscuits") lists every item in it.
+  const limit = z.coerce.number().int().min(1).max(50).default(8).parse(req.query.limit ?? 8);
   res.json({ items: q ? await stockItems(q, limit) : [] });
 }));
 

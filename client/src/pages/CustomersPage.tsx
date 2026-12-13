@@ -25,7 +25,9 @@ import {
   type Payment,
   whatsappNumber, oldBalanceOf,
   paymentAsText, pickLang, type PaymentSlip,
+  balanceStep, parseBalance, setBalanceAt, buildCustomerCard,
 } from '@shridhar/shared';
+import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
 import { ScriptField } from '../components/ScriptField';
@@ -51,12 +53,26 @@ export function CustomersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ customer: Customer; bills: Bill[]; payments?: Payment[] } | null>(null);
-  /** Money received, or (build 101) an old balance they already owe. */
-  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; old?: boolean } | null>(null);
+  /**
+   * Money received, or (build 105) "Update balance": `amount` is then what they owe in all on that
+   * day, and the difference is recorded.
+   */
+  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; set?: boolean } | null>(null);
   /** The one bill being looked at, from this customer's list. */
   const [bill, setBill] = useState<Bill | null>(null);
   /** A payment's slip (build 102): printed or shared, straight after it is taken or from the list. */
   const [slip, setSlip] = useState<{ payment: Payment; saved: boolean; done: string | null; error: string | null } | null>(null);
+  /** The customer's QR card (build 105), on show to print or share. */
+  const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
+  const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
+    setCard({ done: null, error: null });
+    try {
+      await job();
+      if (done) setCard((c) => (c ? { ...c, done } : c));
+    } catch (e) {
+      setCard((c) => (c ? { ...c, error: failed + ': ' + (e instanceof Error ? e.message : String(e)) } : c));
+    }
+  };
   const printer = usePrint();
   const [draft, setDraft] =
     useState<{
@@ -80,18 +96,51 @@ export function CustomersPage() {
 
   const receive = async () => {
     if (!open || !pay) return;
+    if (pay.set) { await updateBalance(); return; }
     const amount = Number(pay.amount.replace(/[^\d.]/g, ''));
     if (!Number.isFinite(amount) || amount <= 0) { setPay({ ...pay, error: t('pay.enterAmount') }); return; }
     const at = parseLocalInput(pay.when);
     if (!at) { setPay({ ...pay, error: t('pay.badWhen') }); return; }
     try {
-      let taken: Payment | null = null;
-      if (pay.old) await api.addOldBalance(open.customer.id, { amount, at, note: pay.note.trim() });
-      else taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
+      const taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
       // Money taken: its slip, ready to print or share for the customer standing there.
-      if (taken) setSlip({ payment: taken, saved: true, done: null, error: null });
+      setSlip({ payment: taken, saved: true, done: null, error: null });
+      await load();
+    } catch (e) {
+      setPay({ ...pay, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  /*
+   * "Update balance" (build 105): what the book will do, worked out from the bills and payments on
+   * screen; the server works it out again from all of them when it is saved.
+   */
+  const balancePreview = (() => {
+    if (!open || !pay?.set) return null;
+    const target = parseBalance(pay.amount);
+    const at = parseLocalInput(pay.when);
+    if (!at) return null;
+    const step = balanceStep(open.customer.balance, open.bills, open.payments ?? [], setBalanceAt(at), target ?? 0);
+    return { ...step, target };
+  })();
+  const updateBalance = async () => {
+    if (!open || !pay) return;
+    const target = parseBalance(pay.amount);
+    if (target == null) { setPay({ ...pay, error: t('pay.enterBalance') }); return; }
+    const at = parseLocalInput(pay.when);
+    if (!at) { setPay({ ...pay, error: t('pay.badWhen') }); return; }
+    try {
+      const done = await api.setBalance(open.customer.id, {
+        balance: target, at, note: pay.note.trim() || t('pay.setNote', { amount: money(target) }),
+      });
+      setPay(null);
+      setOpen(await api.getCustomer(open.customer.id));
+      // Down: money they paid, with its slip like any payment. Up: just the row and the balance.
+      if (done.payment && done.payment.kind !== 'oldBalance') {
+        setSlip({ payment: done.payment, saved: true, done: null, error: null });
+      }
       await load();
     } catch (e) {
       setPay({ ...pay, error: e instanceof Error ? e.message : String(e) });
@@ -111,7 +160,7 @@ export function CustomersPage() {
   };
 
   // Another customer (or none): the slip on show belonged to the last one.
-  useEffect(() => { setSlip(null); }, [open?.customer.id]);
+  useEffect(() => { setSlip(null); setCard(null); }, [open?.customer.id]);
 
   /** A payment's slip, with the open customer's balance as the book has it now. */
   const slipOf = (p: Payment): PaymentSlip => ({
@@ -615,37 +664,76 @@ export function CustomersPage() {
 
           {pay ? (
             <div className="card" style={{ padding: 12, marginBottom: 12 }}>
-              {pay.old ? <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{t('pay.oldTitle')}</p> : null}
-              {pay.old ? <p className="muted small" style={{ marginTop: 0 }}>{t('pay.oldHint')}</p> : null}
+              <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{pay.set ? t('pay.setAdd') : t('pay.receive')}</p>
+              {pay.set ? <p className="muted small" style={{ marginTop: 0 }}>{t('pay.setHint')}</p> : null}
               {pay.error ? <p className="error">{pay.error}</p> : null}
               <div className="field">
-                <label htmlFor="p-amount">{t('pay.amount')}</label>
-                <input id="p-amount" className="input" inputMode="decimal" value={pay.amount}
-                  onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+                <label htmlFor="p-amount">{pay.set ? t('pay.setAmount') : t('pay.amount')}</label>
+                <input id="p-amount" className="input" inputMode="decimal" value={pay.amount} autoFocus
+                  onChange={(e) => setPay({ ...pay, amount: e.target.value, error: null })} />
               </div>
               <div className="field">
                 <label htmlFor="p-when">{t('pay.when')}</label>
-                <input id="p-when" className="input" value={pay.when}
-                  onChange={(e) => setPay({ ...pay, when: e.target.value })} />
+                {/* The browser's own calendar and clock (build 105). */}
+                <input id="p-when" className="input" type="datetime-local" style={{ maxWidth: 260 }}
+                  value={pay.when.replace(' ', 'T')}
+                  max={localInput().replace(' ', 'T')}
+                  onChange={(e) => setPay({ ...pay, when: e.target.value, error: null })} />
               </div>
+              {balancePreview ? (
+                <p className="notice small pay-preview">
+                  {t('pay.setWas', { amount: money(balancePreview.before) })}
+                  {balancePreview.target == null ? null : ' · '}
+                  {balancePreview.target == null ? null
+                    : balancePreview.change > 0 ? t('pay.setAdds', { amount: money(balancePreview.change) })
+                    : balancePreview.change < 0 ? t('pay.setPays', { amount: money(-balancePreview.change) })
+                    : t('pay.setSame')}
+                </p>
+              ) : null}
               <div className="field">
                 <label htmlFor="p-note">{t('pay.note')}</label>
                 <input id="p-note" className="input" value={pay.note}
                   onChange={(e) => setPay({ ...pay, note: e.target.value })} />
               </div>
               <button className="btn plain" onClick={() => setPay(null)}>{t('common.cancel')}</button>{' '}
-              <button className="btn" onClick={() => void receive()}>{pay.old ? t('pay.oldSave') : t('pay.save')}</button>
+              <button className="btn" onClick={() => void receive()}>{pay.set ? t('pay.setSave') : t('pay.save')}</button>
             </div>
           ) : (
             <p>
               <button className="btn plain" onClick={() => setPay({ amount: '', when: localInput(), note: '', error: null })}>
                 {t('pay.receive')}
               </button>{' '}
-              <button className="btn plain" onClick={() => setPay({ amount: '', when: localInput(), note: '', error: null, old: true })}>
-                {t('pay.oldAdd')}
+              <button className="btn plain" onClick={() => setPay({ amount: '', when: localInput(), note: '', error: null, set: true })}>
+                {t('pay.setAdd')}
+              </button>{' '}
+              <button className="btn plain" onClick={() => setCard(card ? null : { done: null, error: null })}>
+                ▦ {t('cs.qr')}
               </button>
             </p>
           )}
+
+          {card ? (
+            <div className="card customer-card" style={{ padding: 12, marginBottom: 12 }}>
+              <p style={{ fontWeight: 700, margin: '0 0 4px' }}>{t('cs.qr')}</p>
+              <p className="muted small" style={{ marginTop: 0 }}>{t('cs.qrHint')}</p>
+              {card.error ? <p className="error">{card.error}</p> : null}
+              {card.done ? <p className="muted small">{card.done}</p> : null}
+              <div style={{ maxWidth: 280 }}>
+                <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, shop.receiptLabels)} />
+              </div>
+              <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 0 }}>
+                <button className="btn" disabled={printer.busy}
+                  onClick={() => void cardDo(() => printer.printCard(open.customer, shop.settings), t('hist.couldNotPrint'), t('cs.qrPrinted'))}>
+                  {printer.busy ? t('hist.printing') : t('cs.qrPrint')}
+                </button>
+                <button className="btn plain" disabled={printer.busy}
+                  onClick={() => void cardDo(() => printer.shareCard(open.customer, shop.settings), t('pay.couldNotShare'))}>
+                  {t('hist.share')}
+                </button>
+                <button className="btn plain" onClick={() => setCard(null)}>{t('common.close')}</button>
+              </p>
+            </div>
+          ) : null}
 
           {(open.payments ?? []).length > 0 ? (
             <div className="list" style={{ marginBottom: 12 }}>

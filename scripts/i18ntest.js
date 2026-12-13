@@ -36,7 +36,7 @@ fs.rmSync(BUILD, { recursive: true, force: true });
 execFileSync(process.execPath, [
   tsc, 'shared/src/i18n.ts',
   '--outDir', BUILD, '--module', 'commonjs', '--target', 'es2019',
-  '--strict', '--skipLibCheck', '--lib', 'es2019,dom',
+  '--strict', '--esModuleInterop', '--skipLibCheck', '--lib', 'es2019,dom',
 ], { cwd: ROOT, stdio: 'inherit' });
 
 const { STRINGS, makeT, receiptLabelsFor } = require(path.join(BUILD, 'i18n.js'));

@@ -26,7 +26,7 @@ import { useHeldInsets } from '../lib/screenEdges';
 import { ApiError, api, type StockEraseMode } from '../lib/api';
 import { STOCK_SETTINGS_PAGES, openStockAt } from '../lib/stockNav';
 import { useShop } from '../lib/useShop';
-import { hasWebPenSwitch, readWebPen, setWebPen } from '../lib/webPen';
+import { hasWebPenSwitch, readPenStrip, readWebPen, setPenStrip, setWebPen } from '../lib/webPen';
 import type { PairedPrinter } from '../print/bluetooth';
 import { C } from '../theme';
 
@@ -657,6 +657,7 @@ export function SettingsScreen() {
         </Text>
 
         {hasWebPenSwitch() ? <WebPenSwitch /> : null}
+        <PenStripSwitch />
 
         <View style={{ height: 10 }} />
         {shop.person ? (
@@ -885,6 +886,29 @@ function WebPenSwitch() {
       <View style={{ flex: 1 }}>
         <Text style={styles.switchLabel}>{t('set.webPen')}</Text>
         <Text style={styles.hint}>{t('set.webPenHint')}</Text>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The writing strip over the Stock tab (build 105: off unless switched on here). Off, the box being
+ * typed in stays above the keyboard.
+ */
+function PenStripSwitch() {
+  const t = useShop().t;
+  const [on, setOn] = useState(false);
+  useEffect(() => { void readPenStrip().then(setOn); }, []);
+  return (
+    <View style={styles.switchRow}>
+      <Switch
+        value={on}
+        onValueChange={(v) => { setOn(v); void setPenStrip(v); }}
+        trackColor={{ true: C.accent, false: C.line }}
+      />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.switchLabel}>{t('set.penStrip')}</Text>
+        <Text style={styles.hint}>{t('set.penStripHint')}</Text>
       </View>
     </View>
   );

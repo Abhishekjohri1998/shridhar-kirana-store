@@ -146,7 +146,7 @@ async function main() {
     tsc,
     'client/src/print/raster.ts', 'client/src/print/escpos.ts',
     '--outDir', BUILD, '--module', 'commonjs', '--target', 'es2019',
-    '--strict', '--skipLibCheck', '--lib', 'es2019,dom',
+    '--strict', '--esModuleInterop', '--skipLibCheck', '--lib', 'es2019,dom',
   ], { cwd: ROOT, stdio: 'inherit' });
 
   const shared = require(path.join(ROOT, 'shared', 'dist', 'cjs', 'index.js'));

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  billPdfName, buildPaymentReceipt, buildReceipt, paperProfile, paymentSlipName, printSpeedOf,
+  billPdfName, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paperProfile, paymentSlipName, printSpeedOf,
   type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
@@ -37,7 +37,14 @@ type PrintApi = {
   printPayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
   /** The payment slip's picture to the share sheet, or saved where there is none. */
   sharePayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
+  /** A customer's QR card (build 105) on the receipt printer. */
+  printCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  /** The customer's QR card as a picture, to share. */
+  shareCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
 };
+
+/** Who a QR card is for. */
+type CardCustomer = { id: string; name: string; nameKn?: string; phone?: string };
 
 const Ctx = createContext<PrintApi | null>(null);
 
@@ -105,6 +112,40 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   const printPayment = useCallback(
     (slip: PaymentSlip, settings: Settings) => printDoc(buildPaymentReceipt(slip, settings, shop.receiptLabels), settings),
     [printDoc, shop.receiptLabels],
+  );
+
+  const printCard = useCallback(
+    (customer: CardCustomer, settings: Settings) => printDoc(buildCustomerCard(customer, settings, shop.receiptLabels), settings),
+    [printDoc, shop.receiptLabels],
+  );
+
+  /** A slip as a picture: shared where the browser can, saved where it cannot. */
+  const sharePicture = useCallback(
+    async (doc: ReceiptDoc, name: string, title: string) => {
+      setBusy(true);
+      try {
+        const blob = await receiptPng(doc);
+        const file = new File([blob], name, { type: 'image/png' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title });
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+  const shareCard = useCallback(
+    (customer: CardCustomer, settings: Settings) =>
+      sharePicture(buildCustomerCard(customer, settings, shop.receiptLabels), customerCardName(customer), shop.t('cs.qr')),
+    [sharePicture, shop],
   );
 
   /** The payment slip as a picture: shared where the browser can, saved where it cannot. */
@@ -187,9 +228,11 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       shareBill,
       printPayment,
       sharePayment,
+      printCard,
+      shareCard,
     }),
     [mode, setMode, busy, bluetoothPrinter, connectBluetooth, serialPrinter, connectSerial, baudRate, setBaudRate, printBill, shareBill,
-      printPayment, sharePayment],
+      printPayment, sharePayment, printCard, shareCard],
   );
 
   const printRoot = typeof document === 'undefined' ? null : document.getElementById('print-root');

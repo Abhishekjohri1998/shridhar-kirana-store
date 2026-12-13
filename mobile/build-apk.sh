@@ -66,6 +66,14 @@ done
 
 # And for the config plugin: its Kotlin and its manifest changes (build 97's configChanges, without
 # which a barcode scanner connecting restarts the app) go into an android/ made earlier too.
+# expo-camera (build 105) declares the microphone too, for video. This app only scans codes, so the
+# merged manifest is told to leave it out.
+grep -q 'RECORD_AUDIO" tools:node="remove"' "$MANIFEST" || {
+  grep -q 'xmlns:tools=' "$MANIFEST" || sed -i '0,/<manifest /s##<manifest xmlns:tools="http://schemas.android.com/tools" #' "$MANIFEST"
+  sed -i '0,/<application/s##<uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>\n  <application#' "$MANIFEST"
+  echo "  left the microphone out of the manifest"
+}
+
 node -e "require('./plugins/withStylus').refreshAndroid(process.cwd(), require('./app.json').expo.android.package)"
 
 # Written with forward slashes on purpose: a .properties file treats a backslash as an escape,

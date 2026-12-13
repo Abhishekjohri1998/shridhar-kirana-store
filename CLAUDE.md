@@ -95,6 +95,29 @@ Build 104: the keys are a block about 60% wide in the middle. The item being typ
 the first key (`calcTyping`, `calcType`, `calcLive`): the rate box, then the quantity after x; + leaves it
 there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` takes it off (AC).
 
+**Build 105:**
+- **Update balance** replaces "Add old balance" on a customer: the total they owe on a day.
+  - `POST /customers/:id/set-balance` works the difference out from all their bills and payments
+    (`balanceAsOf`/`balanceStep`/`setBalanceAt` in `shared/src/balance.ts`; the balance then is the
+    balance now less what came after).
+  - Up is an old-balance entry, down is an ordinary payment, with its slip.
+- **Dates by touch:** `mobile/src/components/DateTimeField.tsx` is a calendar and clock with no
+  package; the web uses `datetime-local`.
+- **The calculator belongs to the bill** (`Draft.calc`, `shop.calcOn`); `CALC_BILL_KEY` is gone.
+  - Its item is kept in view: `keepInView` in `slip.ts` on the tablet, `scrollIntoView` on the web.
+  - Web `.bill-layout` rows are named; with the keypad on a wide screen it stands beside the lines.
+- **Paid:** a customer's blank Paid box is 0 (`parsePaid(paid, customer ? 0 : toPay)`).
+- **Customer QR cards:** `SSBC-<id>` (`shared/src/qr.ts`, the `qrcode-generator` package).
+  - The receipt row kind `qr` is drawn by all four renderers; `rastertest` checks each module.
+  - Scanned on the Bill screen, it attaches the customer (`customerIdFromScan` in both `onScan`).
+  - The test compilers in `scripts/` pass `--esModuleInterop` for it, except `printertest`, whose
+    storage mock needs the old import.
+- **Camera scanning:** `mobile/src/components/CameraScan.tsx` uses `expo-camera`, a native module,
+  so it needs a new APK. `build-apk.sh` removes the camera module's `RECORD_AUDIO`.
+- **Stock tab:** the writing strip is off unless Settings -> This device turns it on
+  (`readPenStrip`). `KEEP_IN_VIEW` scrolls the stock box in use above the keyboard.
+- Item suggestions ask stock for 40 (`SUGGEST_LIMIT`), so a group's name lists the whole group.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

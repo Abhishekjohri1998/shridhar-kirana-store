@@ -9,7 +9,7 @@ import * as Sharing from 'expo-sharing';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { markStockSignOut, stockSignOutPending } from '../lib/api';
 import { msSinceStylus, refreshHandwriting } from '../lib/native';
-import { onWebPenChange } from '../lib/webPen';
+import { onPenStripChange, onWebPenChange, readPenStrip } from '../lib/webPen';
 import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
 import { checkLabel, type BarcodeLabel } from '../print/labels';
@@ -202,6 +202,43 @@ true;
 `;
 
 /*
+ * Build 105: the box being typed in stays above the keyboard. The tablet's window shrinks when the
+ * keyboard opens (adjustResize), and the stock page did not always follow its box up -- it sits in
+ * scrolling panels the browser leaves alone. So whenever a box takes the cursor, and whenever the
+ * page changes size with one in use, it is brought to the middle of what is left.
+ */
+const KEEP_IN_VIEW = `
+(function () {
+  if (window.__appKeep) return;
+  window.__appKeep = true;
+  var timer = 0;
+  function typing(el) {
+    if (!el) return false;
+    if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    if (el.tagName !== 'INPUT') return false;
+    var t = (el.getAttribute('type') || 'text').toLowerCase();
+    return ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'hidden', 'image'].indexOf(t) < 0;
+  }
+  function keep(delay) {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var el = document.activeElement;
+      if (!typing(el)) return;
+      var r = el.getBoundingClientRect();
+      var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+      // Already well inside what shows: left where it is, so the page does not jump at every key.
+      if (r.top >= 8 && r.bottom <= h - 8) return;
+      try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { el.scrollIntoView(); }
+    }, delay);
+  }
+  document.addEventListener('focusin', function (e) { if (typing(e.target)) { keep(80); keep(350); } }, true);
+  window.addEventListener('resize', function () { keep(120); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { keep(120); });
+})();
+true;
+`;
+
+/*
  * Build 101: the pen and the stock page's boxes. The S Pen writes in the app's own boxes (Samsung's
  * "S Pen to text" works on them) but not reliably in a web page's. So when a box in the stock page
  * is tapped with the pen, the app shows its own writing strip under the page, filled with that box's
@@ -319,6 +356,12 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   const firstDone = useRef(false);
   /** The stock page's box the pen tapped, mirrored in the app's own writing strip (build 101). */
   /** `pen`: the box was tapped with the S Pen, so the strip takes the cursor at once (build 102). */
+  /** The writing strip is wanted on this tablet (Settings -> This device; off from build 105). */
+  const stripOn = useRef(false);
+  useEffect(() => {
+    void readPenStrip().then((on) => { stripOn.current = on; });
+    return onPenStripChange((on) => { stripOn.current = on; if (!on) setPenField(null); });
+  }, []);
   const [penField, setPenField] = useState<{ id: string; value: string; label: string; numeric: boolean; multiline: boolean; pen: boolean } | null>(null);
   const penFocused = useRef(false);
   const penLeft = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -474,6 +517,8 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
     if (!stockOrigin || originOf(e.nativeEvent.url ?? '') !== stockOrigin) return;
     // The pen tapped a box in the page: the writing strip follows it (build 101).
     if (msg.type === 'pen-field' && typeof msg.id === 'string') {
+      // Off (the usual from build 105): the page's own box is used, kept above the keyboard.
+      if (!stripOn.current) return;
       if (penLeft.current) clearTimeout(penLeft.current);
       const m = msg as { id: string; value?: string; label?: string; numeric?: boolean; multiline?: boolean; pen?: boolean };
       // A box in the page has the cursor: the strip shows, and takes the cursor itself when the S Pen
@@ -673,7 +718,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
           }
           if (!activeRef.current) { web.current?.injectJavaScript(DROP_FOCUS); }
         }}
-        injectedJavaScript={REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + PEN_FIELDS}
+        injectedJavaScript={REPORT_SESSION + TRACK_FOCUS + ONLINE_REFRESH + KEEP_IN_VIEW + PEN_FIELDS}
         // Never Android's own "Error loading page / ERR_CONNECTION_RESET": a blank view, with our
         // overlay over it.
         renderError={() => <View style={styles.fill} />}

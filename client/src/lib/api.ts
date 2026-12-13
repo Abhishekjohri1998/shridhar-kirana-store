@@ -188,6 +188,15 @@ export const api = {
       '/customers/' + encodeURIComponent(customerId) + '/old-balance',
       { method: 'POST', body: JSON.stringify(input) },
     ),
+  /**
+   * What they owe in all on a day (build 105): the server records the difference, as an old balance
+   * or a payment, or nothing when there is none.
+   */
+  setBalance: (customerId: string, input: { balance: number; at?: string; note?: string }) =>
+    request<{ payment: Payment | null; customer: Customer; before: number }>(
+      '/customers/' + encodeURIComponent(customerId) + '/set-balance',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   receivePayment: (customerId: string, input: { amount: number; at?: string; note?: string }) =>
     request<{ payment: Payment; customer: Customer }>(
       '/customers/' + encodeURIComponent(customerId) + '/payments',
@@ -219,7 +228,8 @@ export const api = {
    * stockLink.ts. Every one of these may fail, and every caller carries on when it does.
    */
   stockStatus: () => request<{ on: boolean }>('/stock/status'),
-  stockItems: (q: string) => request<{ items: StockItem[] }>('/stock/items?q=' + encodeURIComponent(q)),
+  stockItems: (q: string, limit = 8) =>
+    request<{ items: StockItem[] }>('/stock/items?q=' + encodeURIComponent(q) + '&limit=' + limit),
   /** A scanned barcode: stock's item in the unit the code is on, else unknown (404), else off. */
   stockBarcode: (code: string): Promise<ScanAnswer<StockItem>> =>
     request<{ item: StockItem }>('/stock/barcode?code=' + encodeURIComponent(code))

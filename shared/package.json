@@ -16,5 +16,8 @@
       "import": "./dist/esm/index.js",
       "require": "./dist/cjs/index.js"
     }
+  },
+  "dependencies": {
+    "qrcode-generator": "^1.5.2"
   }
 }

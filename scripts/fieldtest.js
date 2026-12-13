@@ -45,7 +45,7 @@ fs.rmSync(BUILD, { recursive: true, force: true });
 execFileSync(process.execPath, [
   tsc, 'shared/src/fields.ts',
   '--outDir', BUILD, '--module', 'commonjs', '--target', 'es2019',
-  '--strict', '--skipLibCheck', '--lib', 'es2019,dom',
+  '--strict', '--esModuleInterop', '--skipLibCheck', '--lib', 'es2019,dom',
 ], { cwd: ROOT, stdio: 'inherit' });
 
 const F = require(path.join(ROOT, 'shared', 'dist', 'cjs', 'fields.js'));
