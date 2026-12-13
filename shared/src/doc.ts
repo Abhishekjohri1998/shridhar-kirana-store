@@ -170,9 +170,42 @@ export type Row =
    * A QR code, centred (build 105): `bits` one string per row of modules, '1' dark; each module
    * `dot` dots square, with `quiet` light modules above and below it.
    */
-  | { t: 'qr'; bits: string[]; dot: number; quiet: number };
+  | {
+      t: 'qr'; bits: string[]; dot: number; quiet: number;
+      /**
+       * Words beside the code (build 107, a label): the code goes to the left and these lines to
+       * its right, wrapped, centred on the code's height. Absent: the code alone, centred.
+       */
+      side?: { text: string; size: number; bold?: boolean }[];
+    }
+  /** A barcode's bars, centred (build 107): '1' a black module, each `module` dots wide, `h` tall. */
+  | { t: 'bars'; modules: string; module: number; h: number };
 
-export type ReceiptDoc = { width: number; rows: Row[] };
+export type ReceiptDoc = {
+  width: number;
+  rows: Row[];
+  /**
+   * A label (build 107): the picture is exactly this many dots tall, whatever the rows come to,
+   * and is printed whole with no feed after it, so each one lands on its own sticker.
+   */
+  height?: number;
+};
+
+/** Printer dots in a millimetre (203 dpi). */
+export const LABEL_DOTS_PER_MM = 8;
+/** The shop's stickers: 2 inch wide, 1 inch tall. */
+export const LABEL_DEFAULT_MM = 25;
+/** A label's height in dots, from millimetres as typed: 12 to 100 mm, else the usual inch. */
+export function labelDots(mm: unknown): number {
+  const n = Number(mm);
+  const ok = Number.isFinite(n) && n >= 12 && n <= 100 ? n : LABEL_DEFAULT_MM;
+  return Math.round(ok * LABEL_DOTS_PER_MM);
+}
+/** The millimetres box read back: a number 12 to 100, else the usual inch. */
+export function readLabelMm(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 12 && n <= 100 ? Math.round(n * 10) / 10 : LABEL_DEFAULT_MM;
+}
 
 /** The shop's address for the paper, in its language (falling back to the other), line by line. */
 export function shopAddressLines(settings: Pick<Settings, 'shopAddress' | 'shopAddressKn'>, lang: 'en' | 'kn'): string[] {
@@ -365,8 +398,13 @@ export type PaymentSlip = {
   at: string;
   note?: string;
   customer?: { name: string; nameKn?: string; phone?: string } | null;
-  /** What they owe as the book stands; below zero is money held for them. Left off when unknown. */
+  /**
+   * What they owed once this payment was taken (build 107; before that, what they owe now);
+   * below zero is money held for them. Left off when unknown.
+   */
   balance?: number | null;
+  /** What they owed before it: the old balance. Absent means balance + amount. */
+  before?: number | null;
 };
 
 /**
@@ -394,16 +432,21 @@ export function buildPaymentReceipt(
   else if (name) rows.push({ t: 'kv', left: labels.name, right: name, size: 20 });
   else if (phone) rows.push({ t: 'kv', left: labels.phone, right: phone, size: 20 });
 
-  rows.push(
-    { t: 'sep' },
-    { t: 'kv', left: labels.received, right: money(round2(slip.amount)), size: 30, bold: true },
-  );
-  if (slip.balance != null && Number.isFinite(slip.balance)) {
-    const balance = round2(slip.balance);
+  // Old balance, what was received, what is left (build 107): the three figures of the day it
+  // was paid, whatever has been billed since.
+  const known = slip.balance != null && Number.isFinite(slip.balance);
+  const after = known ? round2(slip.balance as number) : 0;
+  const before = known ? round2(slip.before != null && Number.isFinite(slip.before) ? slip.before : after + slip.amount) : 0;
+  rows.push({ t: 'sep' });
+  if (known) {
+    rows.push({ t: 'kv', left: before < 0 ? labels.advance : labels.oldBalance, right: money(Math.abs(before)), size: 22 });
+  }
+  rows.push({ t: 'kv', left: labels.received, right: money(round2(slip.amount)), size: 30, bold: true });
+  if (known) {
     rows.push({
       t: 'kv',
-      left: balance < 0 ? labels.advance : labels.balanceNow,
-      right: money(Math.abs(balance)),
+      left: after < 0 ? labels.advance : labels.balance,
+      right: money(Math.abs(after)),
       size: 22,
       bold: true,
     });
@@ -432,26 +475,49 @@ export function buildPaymentReceipt(
 export function buildCustomerCard(
   customer: { id: string; name: string; nameKn?: string; phone?: string },
   settings: Settings,
-  labels: ReceiptLabels = EN_RECEIPT_LABELS,
+  heightMm: number = LABEL_DEFAULT_MM,
 ): ReceiptDoc {
+  // Build 107: a sticker, 2 inch by 1 inch unless told otherwise. The code, the name, the phone
+  // and nothing else -- no shop name, no footer.
   const lang = receiptLangOf(settings);
-  const width = paperProfile(settings.paper).dots;
+  const width = Math.min(paperProfile(settings.paper).dots, 400);
+  const height = labelDots(heightMm);
   const bits = qrBits(customerQrText(customer.id));
-  const rows: Row[] = shopHeaderRows(settings, labels, lang);
-  rows.push(
-    { t: 'space', h: 4 },
-    { t: 'center', text: labels.custCard, size: 24, bold: true },
-    { t: 'qr', bits, dot: qrDot(width, bits.length), quiet: QR_QUIET },
-    { t: 'center', text: pickLang(customer.name, customer.nameKn, lang), size: 28, bold: true },
-  );
-  if (customer.phone) rows.push({ t: 'center', text: customer.phone, size: 22 });
-  rows.push(
-    { t: 'sep' },
-    { t: 'space', h: 3 },
-    { t: 'center', text: pickLang(settings.footer, settings.footerKn, lang), size: 22 },
-    { t: 'space', h: 4 },
-  );
-  return { width, rows };
+  const quiet = 2;
+  const dot = Math.max(2, Math.min(8, Math.floor((height - 8) / (bits.length + 2 * quiet))));
+  const block = (bits.length + 2 * quiet) * dot;
+  const side = [{ text: pickLang(customer.name, customer.nameKn, lang) || customer.name, size: 26, bold: true }];
+  if (customer.phone) side.push({ text: customer.phone, size: 22, bold: false });
+  return {
+    width,
+    height,
+    rows: [
+      { t: 'space', h: Math.max(0, Math.floor((height - block) / 2)) },
+      { t: 'qr', bits, dot, quiet, side },
+    ],
+  };
+}
+
+/** One barcode sticker as stock asked for it: the name, the price line, the bars, the digits. */
+export function buildBarcodeLabel(
+  label: { code: string; modules: string; title: string; price: string },
+  settings: Settings,
+  heightMm: number = LABEL_DEFAULT_MM,
+): ReceiptDoc {
+  const width = Math.min(paperProfile(settings.paper).dots, 400);
+  const height = labelDots(heightMm);
+  const rows: Row[] = [{ t: 'space', h: 2 }];
+  let used = 2;
+  // One line each: a second line would push the digits off the sticker.
+  const title = label.title.trim().slice(0, 28);
+  if (title) { rows.push({ t: 'center', text: title, size: 20, bold: true }); used += 30; }
+  const price = label.price.trim().slice(0, 30);
+  if (price) { rows.push({ t: 'center', text: price, size: 20, bold: true }); used += 30; }
+  const module = Math.max(1, Math.min(4, Math.floor((width - 40) / label.modules.length)));
+  // What is left after the digits' line (27) and a hair of margin goes to the bars.
+  rows.push({ t: 'bars', modules: label.modules, module, h: Math.max(24, height - used - 27 - 4) });
+  rows.push({ t: 'center', text: label.code, size: 18 });
+  return { width, height, rows };
 }
 
 /** The file a shared customer card is saved as. */

@@ -168,6 +168,31 @@ export const RASTER_SCRIPT = `
 
         if (row.t === 'sep') { y += 6; ops.push({ op: 'dash', y: y }); y += 10; continue; }
 
+        if (row.t === 'bars') {
+          ops.push({ op: 'bars', modules: row.modules, x: Math.round((W - row.modules.length * row.module) / 2), y: y, module: row.module, h: row.h });
+          y += row.h;
+          continue;
+        }
+
+        if (row.t === 'qr' && row.side && row.side.length) {
+          var qblock = (row.bits.length + 2 * row.quiet) * row.dot;
+          ops.push({ op: 'qr', bits: row.bits, x: PAD + row.quiet * row.dot, y: y + row.quiet * row.dot, dot: row.dot });
+          var qtx = PAD + qblock + 8, qlines = [], qth = 0, qi, qj;
+          for (qi = 0; qi < row.side.length; qi++) {
+            var qs = row.side[qi];
+            var qw = wrap(qs.text, qs.size, !!qs.bold, W - PAD - qtx);
+            for (qj = 0; qj < qw.length; qj++) qlines.push({ text: qw[qj], size: qs.size, bold: !!qs.bold });
+          }
+          for (qi = 0; qi < qlines.length; qi++) qth += lh(qlines[qi].size);
+          var qty = y + Math.max(0, Math.round((qblock - qth) / 2));
+          for (qi = 0; qi < qlines.length; qi++) {
+            ops.push({ op: 'text', text: qlines[qi].text, x: qtx, y: qty, size: qlines[qi].size, bold: qlines[qi].bold, align: 'left' });
+            qty += lh(qlines[qi].size);
+          }
+          y += qblock;
+          continue;
+        }
+
         if (row.t === 'qr') {
           var qside = row.bits.length * row.dot;
           y += row.quiet * row.dot;
@@ -286,7 +311,7 @@ export const RASTER_SCRIPT = `
         y += 4;
       }
 
-      var H = Math.max(1, Math.ceil(y));
+      var H = doc.height != null ? doc.height : Math.max(1, Math.ceil(y));
       /*
        * imageScale asks for a picture of the slip instead of printer dots -- the same layout,
        * the same ops, drawn larger so it is legible on a phone rather than a print head. One
@@ -308,6 +333,10 @@ export const RASTER_SCRIPT = `
           for (var x = PAD; x < W - PAD; x += 8) ctx.fillRect(x, o.y, 4, 2);
         } else if (o.op === 'ink') {
           drawInk(ctx, o.ink, o.x, o.y, o.scale, o.originY, INK_S);
+        } else if (o.op === 'bars') {
+          for (var bi = 0; bi < o.modules.length; bi++) {
+            if (o.modules.charAt(bi) === '1') ctx.fillRect(o.x + bi * o.module, o.y, o.module, o.h);
+          }
         } else if (o.op === 'qr') {
           for (var qr = 0; qr < o.bits.length; qr++) {
             for (var qc = 0; qc < o.bits[qr].length; qc++) {

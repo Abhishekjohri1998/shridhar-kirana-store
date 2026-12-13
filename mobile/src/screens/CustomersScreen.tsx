@@ -6,7 +6,7 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
-  balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear,
+  balanceAsOf, balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { DateTimeField } from '../components/DateTimeField';
@@ -285,6 +285,15 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       setGiftBusy(false);
     }
   };
+  /** The sticker's height in mm, as typed (build 107): 25 is the shop's 1 inch label. Kept on the device. */
+  const [labelMm, setLabelMmState] = useState('25');
+  useEffect(() => {
+    void AsyncStorage.getItem('shridhar.labelMm').then((v) => { if (v) setLabelMmState(v); }).catch(() => undefined);
+  }, []);
+  const setLabelMm = (v: string) => {
+    setLabelMmState(v);
+    void AsyncStorage.setItem('shridhar.labelMm', v).catch(() => undefined);
+  };
   /** The customer's QR card (build 105), on show to print or share. */
   const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
   const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
@@ -303,8 +312,15 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     at: p.at,
     note: p.note,
     customer: open ? { name: open.customer.name, nameKn: open.customer.nameKn, phone: open.customer.phone } : null,
-    balance: open ? open.customer.balance : null,
+    // The balance once it was paid, not as it is now: later bills and payments are taken back off.
+    balance: open ? balanceAsOf(open.customer.balance, open.bills, open.payments ?? [], p.at) : null,
   });
+  /** "Old balance 11255 · balance after 4255" for the slip on screen. */
+  const slipFigures = (p: Payment): string => {
+    const after = slipOf(p).balance;
+    if (after == null) return '';
+    return t('pay.oldThenNew', { before: money(Math.round((after + p.amount) * 100) / 100), after: money(after) });
+  };
   const slipDo = async (job: () => Promise<void>, failed: string, done?: string) => {
     setSlip((s) => (s ? { ...s, done: null, error: null } : s));
     try {
@@ -828,14 +844,14 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               label={t('hist.share')}
               tone="plain"
               disabled={printer.busy}
-              onPress={() => { if (open) void cardDo(() => printer.shareCard(open.customer, shop.settings), t('pay.couldNotShare')); }}
+              onPress={() => { if (open) void cardDo(() => printer.shareCard(open.customer, shop.settings, readLabelMm(labelMm)), t('pay.couldNotShare')); }}
               style={{ flex: 1 }}
             />
             <Button
               label={printer.busy ? t('hist.printing') : t('cs.qrPrint')}
               disabled={printer.busy}
               onPress={() => {
-                if (open) void cardDo(() => printer.printCard(open.customer, shop.settings), t('hist.couldNotPrint'), t('cs.qrPrinted'));
+                if (open) void cardDo(() => printer.printCard(open.customer, shop.settings, readLabelMm(labelMm)), t('hist.couldNotPrint'), t('cs.qrPrinted'));
               }}
               style={{ flex: 1.3 }}
             />
@@ -848,7 +864,14 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             {card.error ? <ErrorText>{card.error}</ErrorText> : null}
             {card.done ? <Notice>{card.done}</Notice> : null}
             <View style={{ height: 8 }} />
-            <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, shop.receiptLabels)} width={280} />
+            <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, readLabelMm(labelMm))} width={300} />
+            <View style={{ height: 8 }} />
+            <Field
+              label={t('cs.labelMm')}
+              value={labelMm}
+              keyboardType="decimal-pad"
+              onChangeText={(v) => setLabelMm(v.replace(/[^\d.]/g, '').slice(0, 5))}
+            />
           </View>
         ) : null}
       </Dialog>
@@ -923,9 +946,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               {slip.payment.note ? ' · ' + slip.payment.note : ''}
             </Text>
             <Text style={styles.small}>
-              {open.customer.balance < 0
-                ? t('pay.advanceNow', { amount: money(-open.customer.balance) })
-                : t('pay.balanceNow', { amount: money(open.customer.balance) })}
+              {slipFigures(slip.payment)}
             </Text>
           </View>
         ) : null}

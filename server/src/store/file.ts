@@ -87,6 +87,21 @@ export async function createFileRepo(dir: string): Promise<Repo> {
     whatsapp: row.whatsapp ?? '',
     balance: customerBalance(row),
   });
+  /*
+   * When a customer was last in (build 107): their newest bill or payment, which is the day their
+   * old balance became what it is. It dates the "Old bal." line; it used to be the newest unpaid
+   * bill, which stayed on an old date after they came in and paid.
+   */
+  const lastSeen = (customerId: string, notBill?: number): string | null => {
+    let at: string | null = null;
+    for (const b of db.bills) {
+      if (b.customer?.id === customerId && !b.cancelled && b.no !== notBill && (at == null || b.at > at)) at = b.at;
+    }
+    for (const p of db.payments ?? []) {
+      if (p.customerId === customerId && !p.cancelled && (at == null || p.at > at)) at = p.at;
+    }
+    return at;
+  };
   if (!Array.isArray(db.payments)) db.payments = [];
   if (!Array.isArray(db.quotations)) db.quotations = [];
   if (typeof db.quotationNo !== 'number') db.quotationNo = 0;
@@ -150,10 +165,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
             // is no "before" to go back to afterwards. The mongo store reaches the same number
             // by subtracting this bill back out of the after state.
             previousBalance = customerBalance(row);
-            const owing = db.bills
-              .filter((b) => b.customer?.id === customerId && !b.cancelled && b.paid < b.total)
-              .sort((a, b) => b.no - a.no)[0];
-            previousBalanceAt = owing ? owing.at : null;
+            previousBalanceAt = lastSeen(customerId);
 
             // Roll the running figures forward first, so the balance on the slip is the balance
             // after this bill.
@@ -222,10 +234,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         let previousBalanceAt: string | null = null;
         if (row && same) previousBalanceAt = bill.previousBalanceAt ?? null;
         else if (row) {
-          const owing = db.bills
-            .filter((b) => b.customer?.id === row.id && !b.cancelled && b.no !== no && b.paid < b.total)
-            .sort((a, b) => b.no - a.no)[0];
-          previousBalanceAt = owing ? owing.at : null;
+          previousBalanceAt = lastSeen(row.id, no);
         }
         if (row) {
           row.totalBilled = round2(row.totalBilled + total);

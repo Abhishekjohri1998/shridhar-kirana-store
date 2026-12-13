@@ -24,7 +24,8 @@ type Op =
   | { op: 'text'; text: string; x: number; y: number; size: number; bold: boolean; align: CanvasTextAlign }
   | { op: 'ink'; ink: Ink; x: number; y: number; scale: number; originY: number }
   | { op: 'dash'; y: number }
-  | { op: 'qr'; bits: string[]; x: number; y: number; dot: number };
+  | { op: 'qr'; bits: string[]; x: number; y: number; dot: number }
+  | { op: 'bars'; modules: string; x: number; y: number; module: number; h: number };
 
 function wrap(meas: CanvasRenderingContext2D, text: string, size: number, bold: boolean, maxW: number): string[] {
   meas.font = font(size, bold);
@@ -152,6 +153,30 @@ function draw(doc: ReceiptDoc, scale = 1): { canvas: HTMLCanvasElement; raster: 
       y += 10;
       continue;
     }
+    if (row.t === 'bars') {
+      ops.push({ op: 'bars', modules: row.modules, x: Math.round((W - row.modules.length * row.module) / 2), y, module: row.module, h: row.h });
+      y += row.h;
+      continue;
+    }
+    if (row.t === 'qr' && row.side && row.side.length) {
+      // A label: the code at the left, the words beside it, centred on the code's height.
+      const block = (row.bits.length + 2 * row.quiet) * row.dot;
+      ops.push({ op: 'qr', bits: row.bits, x: PAD + row.quiet * row.dot, y: y + row.quiet * row.dot, dot: row.dot });
+      const tx = PAD + block + 8;
+      const lines: { text: string; size: number; bold: boolean }[] = [];
+      for (const s of row.side) {
+        for (const line of wrap(meas, s.text, s.size, !!s.bold, W - PAD - tx)) lines.push({ text: line, size: s.size, bold: !!s.bold });
+      }
+      let th = 0;
+      for (const l of lines) th += lineHeight(l.size);
+      let ty = y + Math.max(0, Math.round((block - th) / 2));
+      for (const l of lines) {
+        ops.push({ op: 'text', text: l.text, x: tx, y: ty, size: l.size, bold: l.bold, align: 'left' });
+        ty += lineHeight(l.size);
+      }
+      y += block;
+      continue;
+    }
     if (row.t === 'qr') {
       // Whole dots, centred: the phone's rasteriser does exactly this (rastertest).
       const side = row.bits.length * row.dot;
@@ -268,7 +293,7 @@ function draw(doc: ReceiptDoc, scale = 1): { canvas: HTMLCanvasElement; raster: 
     y += 4;
   }
 
-  const H = Math.max(1, Math.ceil(y));
+  const H = doc.height != null ? doc.height : Math.max(1, Math.ceil(y));
   const canvas = document.createElement('canvas');
   // One multiplier on the whole context, so every op below is written in dots and knows nothing
   // about which of the two jobs it is doing. At scale 1 this is byte-for-byte the print path.
@@ -288,6 +313,10 @@ function draw(doc: ReceiptDoc, scale = 1): { canvas: HTMLCanvasElement; raster: 
       for (let x = PAD; x < W - PAD; x += 8) ctx.fillRect(x, op.y, 4, 2);
     } else if (op.op === 'ink') {
       drawInk(ctx, op.ink, op.x, op.y, op.scale, op.originY);
+    } else if (op.op === 'bars') {
+      for (let i = 0; i < op.modules.length; i++) {
+        if (op.modules[i] === '1') ctx.fillRect(op.x + i * op.module, op.y, op.module, op.h);
+      }
     } else if (op.op === 'qr') {
       for (let r = 0; r < op.bits.length; r++) {
         const bits = op.bits[r] ?? '';

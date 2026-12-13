@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
-  billPdfName, billPdfPages, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
+  billPdfName, billPdfPages, buildBarcodeLabel, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
   printSpeedOf, whatsappNumber,
   type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
@@ -11,7 +11,7 @@ import { base64ToBytes, bytesToBase64 } from './base64';
 import { shareFileToWhatsApp, shareToWhatsApp, whatsAppTakesPdf } from './native';
 import { RasterBridge, type RasterHandle } from '../print/RasterBridge';
 import { rasterToEscPos } from '../print/escpos';
-import { labelBytes, type BarcodeLabel } from '../print/labels';
+import { type BarcodeLabel } from '../print/labels';
 import {
   PrinterError, connectPrinter, isPrintingAvailable, listPairedPrinters, loadSavedPrinter, printBytes, printerStatus,
   saveSelectedPrinter, type PairedPrinter,
@@ -46,15 +46,15 @@ type PrintApi = {
   /** The payment slip's picture into the customer's WhatsApp chat; the share sheet without WhatsApp. */
   whatsappPayment: (slip: PaymentSlip, settings: Settings, number: string) => Promise<void>;
   /** A customer's QR card (build 105) on the receipt printer. */
-  printCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  printCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
   /** The customer's QR card as a picture, to share. */
-  shareCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  shareCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
   /** Whether the chosen printer is connected, checked every little while. */
   printerState: PrinterState;
   /** The chip's tap: connect now (or check again). */
   connectNow: () => Promise<void>;
   /** Barcode labels from the Stock tab, on the receipt printer. */
-  printLabels: (labels: BarcodeLabel[], copies: number) => Promise<void>;
+  printLabels: (labels: BarcodeLabel[], copies: number, heightMm?: number) => Promise<void>;
 };
 
 /** Who a QR card is for. */
@@ -140,7 +140,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
         if (!bytes) {
           const dots = await raster.current?.rasterize(doc);
           if (!dots) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
-          bytes = rasterToEscPos(dots, speed);
+          bytes = rasterToEscPos(dots, speed, doc.height != null);
         }
         await sent(() => printBytes(printer.address, bytes, speed));
       } finally {
@@ -161,8 +161,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 
   const printCard = useCallback(
-    (customer: CardCustomer, settings: Settings) => printDoc(buildCustomerCard(customer, settings, shop.receiptLabels), settings),
-    [printDoc, shop],
+    (customer: CardCustomer, settings: Settings, heightMm?: number) => printDoc(buildCustomerCard(customer, settings, heightMm), settings),
+    [printDoc],
   );
 
   /** The payment slip as a picture in the cache: it is one short slip, so no PDF is needed. */
@@ -181,13 +181,25 @@ export function PrintProvider({ children }: { children: ReactNode }) {
    * WebView, a picture per page. Replaces the slip picture, which a forty-line bill turned into
    * a strip too thin to read.
    */
-  const printLabels = useCallback(async (labels: BarcodeLabel[], copies: number) => {
+  const printLabels = useCallback(async (labels: BarcodeLabel[], copies: number, heightMm?: number) => {
     if (!printer) throw new PrinterError(shop.t('set.printerNone'));
     if (busy) throw new PrinterError(shop.t('bill.printing'));
     setBusy(true);
     try {
       const speed = printSpeedOf(shop.settings);
-      await sent(() => printBytes(printer.address, labelBytes(labels, copies, speed), speed));
+      // Each sticker is one picture of the label's exact height (build 107), sent once per copy.
+      const n = Math.max(1, Math.min(200, Math.floor(copies)));
+      const parts: Uint8Array[] = [];
+      for (const label of labels) {
+        const dots = await raster.current?.rasterize(buildBarcodeLabel(label, shop.settings, heightMm));
+        if (!dots) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
+        const one = rasterToEscPos(dots, speed, true);
+        for (let k = 0; k < n; k++) parts.push(one);
+      }
+      const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+      let at = 0;
+      for (const p of parts) { all.set(p, at); at += p.length; }
+      await sent(() => printBytes(printer.address, all, speed));
     } finally {
       setBusy(false);
     }
@@ -301,12 +313,12 @@ export function PrintProvider({ children }: { children: ReactNode }) {
 
   /** The customer's card as a picture, through the share sheet (WhatsApp, Bluetooth, Files...). */
   const shareCard = useCallback(
-    async (customer: CardCustomer, settings: Settings) => {
+    async (customer: CardCustomer, settings: Settings, heightMm?: number) => {
       if (busy) throw new PrinterError(shop.t('bill.printing'));
       setBusy(true);
       try {
         if (!(await Sharing.isAvailableAsync())) throw new PrinterError(shop.t('hist.cannotShare'));
-        const picture = await raster.current?.imageOf(buildCustomerCard(customer, settings, shop.receiptLabels));
+        const picture = await raster.current?.imageOf(buildCustomerCard(customer, settings, heightMm));
         if (!picture) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
         const file = FileSystem.cacheDirectory + customerCardName(customer);
         await FileSystem.writeAsStringAsync(file, picture.image.replace(/^data:image\/png;base64,/, ''), {

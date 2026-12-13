@@ -89,7 +89,7 @@ async function slipBytes(doc: ReceiptDoc, speed: PrintSpeed): Promise<Uint8Array
   const text = receiptAsText(doc);
   if (text) return text;
   await atMost(document.fonts?.ready, 1500);
-  return rasterToEscPos(rasterize(doc), speed);
+  return rasterToEscPos(rasterize(doc), speed, doc.height != null);
 }
 
 /** Send the receipt to a BLE printer as ESC/POS. */

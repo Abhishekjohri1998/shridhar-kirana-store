@@ -410,12 +410,32 @@ for (const [label, patch] of [['a QR card on 58mm', { paper: '58mm' }], ['a QR c
     language: 'en', showRate: false, inactiveAfterDays: 30, ...patch,
   };
   const doc = shared.buildCustomerCard({ id: 'p919886012345', name: 'Ramesh', nameKn: 'ರಮೇಶ್', phone: '9886012345' },
-    settings, shared.receiptLabelsFor(settings.language));
+    settings);
   const web = webRasterize(doc);
   const phone = phoneRasterize(doc);
   const sameSize = web.width === phone.width && web.height === phone.height;
   check(label + ': same size', sameSize, web.width + 'x' + web.height + ' vs ' + phone.width + 'x' + phone.height);
   if (sameSize) check(label + ': same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
+  check(label + ': exactly one inch of dots tall (build 107)', web.height === 200, String(web.height));
+}
+{
+  // A barcode sticker: same dots on both, exactly its height, and bars where the modules are.
+  const modules = '101' + '0110011'.repeat(13) + '1';
+  const doc = shared.buildBarcodeLabel({ code: '8901725010218', modules, title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, 25);
+  const web = webRasterize(doc);
+  const phone = phoneRasterize(doc);
+  check('a barcode label: same size, one inch tall', web.width === phone.width && web.height === phone.height && web.height === 200, web.width + 'x' + web.height);
+  check('a barcode label: same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
+  const bars = doc.rows.find((r) => r.t === 'bars');
+  const x0 = Math.round((doc.width - modules.length * bars.module) / 2);
+  const y = 2 + 30 + 30 + Math.floor(bars.h / 2);
+  const bpr = Math.ceil(web.width / 8);
+  let wrong = 0;
+  for (let i = 0; i < modules.length; i++) {
+    const px = x0 + i * bars.module + (bars.module >> 1);
+    if (((web.bits[y * bpr + (px >> 3)] & (0x80 >> (px & 7))) !== 0) !== (modules[i] === '1')) wrong++;
+  }
+  check('a barcode label: every bar where its module is', wrong === 0, wrong + ' wrong');
 }
 {
   // The code alone, so each module's middle can be looked up: dark exactly where the code is.

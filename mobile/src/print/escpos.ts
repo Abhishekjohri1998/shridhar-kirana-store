@@ -7,6 +7,6 @@ import type { Raster } from './RasterBridge';
  * every speed), blank margins dropped and blank gaps sent as paper feeds. The encoding is
  * shared with the counter PC (encodeRasterEscPos), so the two send the same bytes.
  */
-export function rasterToEscPos(raster: Raster, speed: PrintSpeed = 'fast'): Uint8Array {
-  return encodeRasterEscPos(base64ToBytes(raster.data), raster.width, raster.height, speed);
+export function rasterToEscPos(raster: Raster, speed: PrintSpeed = 'fast', exact = false): Uint8Array {
+  return encodeRasterEscPos(base64ToBytes(raster.data), raster.width, raster.height, speed, exact);
 }

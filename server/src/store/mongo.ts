@@ -323,6 +323,23 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
     };
   };
 
+  /*
+   * When a customer was last in (build 107): their newest bill or payment, the day their old
+   * balance became what it is. See the file store's copy.
+   */
+  const lastSeen = async (customerId: string, notBill?: number): Promise<string | null> => {
+    const [bill, payment] = await Promise.all([
+      Bills.findOne(
+        { 'customer.id': customerId, cancelled: { $ne: true }, ...(notBill != null ? { no: { $ne: notBill } } : {}) },
+        { at: 1 },
+      ).sort({ at: -1 }).lean(),
+      Payments.findOne({ customerId, cancelled: { $ne: true } }, { at: 1 }).sort({ at: -1 }).lean(),
+    ]);
+    const a = bill ? (bill as unknown as Bill).at : null;
+    const b = payment ? (payment as unknown as Payment).at : null;
+    return a && b ? (a > b ? a : b) : a ?? b;
+  };
+
   // Named rather than returned inline, so deleteBill can reach cancelBill: the money has to go
   // back out through the one piece of code that knows how to move it.
   const repo: Repo = {
@@ -475,17 +492,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
        */
       let previousBalanceAt: string | null = null;
       if (customerId) {
-        const owing = await Bills.findOne(
-          {
-            'customer.id': customerId,
-            cancelled: { $ne: true },
-            $expr: { $lt: ['$paid', '$total'] },
-          },
-          { at: 1 },
-        )
-          .sort({ no: -1 })
-          .lean();
-        previousBalanceAt = owing ? (owing as unknown as Bill).at : null;
+        previousBalanceAt = await lastSeen(customerId);
       }
 
       let customerDoc: CustomerDoc | null = null;
@@ -600,11 +607,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       let previousBalanceAt: string | null = null;
       if (fresh && same) previousBalanceAt = bill.previousBalanceAt ?? null;
       else if (fresh) {
-        const owing = await Bills.findOne(
-          { 'customer.id': customerId, cancelled: { $ne: true }, no: { $ne: no }, $expr: { $lt: ['$paid', '$total'] } },
-          { at: 1 },
-        ).sort({ no: -1 }).lean();
-        previousBalanceAt = owing ? (owing as unknown as Bill).at : null;
+        previousBalanceAt = customerId ? await lastSeen(customerId, no) : null;
       }
 
       const set: Record<string, unknown> = {

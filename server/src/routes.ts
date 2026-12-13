@@ -369,9 +369,14 @@ api.get('/customers/:id', handler(async (req, res) => {
    * The bill screen asks for it when it attaches a customer who owes something, so the preview
    * shows the same date the paper will.
    */
-  const owing = bills.find((b) => !b.cancelled && b.paid < b.total);
   const payments = await getRepo().listPayments(100, customer.id);
-  res.json({ customer, bills, payments, balanceAt: owing ? owing.at : null });
+  // Build 107: the day they were last in -- their newest bill or payment -- not the newest unpaid bill.
+  let balanceAt: string | null = null;
+  // Nothing owed (or held): no old balance, so no date for one.
+  if (customer.balance !== 0) {
+    for (const x of [...bills, ...payments]) if (!x.cancelled && (balanceAt == null || x.at > balanceAt)) balanceAt = x.at;
+  }
+  res.json({ customer, bills, payments, balanceAt });
 }));
 
 /* Money received with no bill: the khata settled, or part of it, in cash. */

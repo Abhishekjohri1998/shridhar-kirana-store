@@ -38,9 +38,9 @@ type PrintApi = {
   /** The payment slip's picture to the share sheet, or saved where there is none. */
   sharePayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
   /** A customer's QR card (build 105) on the receipt printer. */
-  printCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  printCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
   /** The customer's QR card as a picture, to share. */
-  shareCard: (customer: CardCustomer, settings: Settings) => Promise<void>;
+  shareCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
 };
 
 /** Who a QR card is for. */
@@ -115,8 +115,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 
   const printCard = useCallback(
-    (customer: CardCustomer, settings: Settings) => printDoc(buildCustomerCard(customer, settings, shop.receiptLabels), settings),
-    [printDoc, shop.receiptLabels],
+    (customer: CardCustomer, settings: Settings, heightMm?: number) => printDoc(buildCustomerCard(customer, settings, heightMm), settings),
+    [printDoc],
   );
 
   /** A slip as a picture: shared where the browser can, saved where it cannot. */
@@ -143,8 +143,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     [],
   );
   const shareCard = useCallback(
-    (customer: CardCustomer, settings: Settings) =>
-      sharePicture(buildCustomerCard(customer, settings, shop.receiptLabels), customerCardName(customer), shop.t('cs.qr')),
+    (customer: CardCustomer, settings: Settings, heightMm?: number) =>
+      sharePicture(buildCustomerCard(customer, settings, heightMm), customerCardName(customer), shop.t('cs.qr')),
     [sharePicture, shop],
   );
 

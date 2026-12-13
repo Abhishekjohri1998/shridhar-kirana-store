@@ -32,7 +32,7 @@ export function checkLabel(raw: unknown): BarcodeLabel | null {
   const modules = typeof r.modules === 'string' ? r.modules : '';
   if (!/^[0-9A-Z-]{4,32}$/.test(code) || !/^[01]{20,300}$/.test(modules)) return null;
   const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, 60) : '');
-  return { code, modules, title: text(r.title), price: text(r.price) };
+  return { code, modules, title: text(r.title), price: text(r.price).replace(/₹/g, 'Rs ') };
 }
 
 /** Printable ASCII only: the printer's own text has no Kannada, and odd bytes become commands. */

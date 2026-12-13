@@ -124,10 +124,36 @@ export function ReceiptView({
             row.bits.forEach((bits, r) => {
               for (let c = 0; c < bits.length; c++) if (bits[c] === '1') d += 'M' + c + ' ' + r + 'h1v1h-1z';
             });
+            if (row.side && row.side.length) {
+              // A label: the code at the left, the words beside it.
+              return (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: dots(8), padding: dots(row.quiet * row.dot) }}>
+                  <svg viewBox={'0 0 ' + n + ' ' + n} shapeRendering="crispEdges"
+                    style={{ width: dots(n * row.dot), height: dots(n * row.dot), display: 'block', flex: 'none' }}>
+                    <path d={d} fill="#000" />
+                  </svg>
+                  <div style={{ minWidth: 0 }}>
+                    {row.side.map((s, k) => <div key={k} style={textStyle(s.size, s.bold)}>{s.text}</div>)}
+                  </div>
+                </div>
+              );
+            }
             return (
               <div key={i} style={{ padding: dots(row.quiet * row.dot) + ' 0', display: 'flex', justifyContent: 'center' }}>
                 <svg viewBox={'0 0 ' + n + ' ' + n} shapeRendering="crispEdges"
                   style={{ width: dots(n * row.dot), height: dots(n * row.dot), display: 'block' }}>
+                  <path d={d} fill="#000" />
+                </svg>
+              </div>
+            );
+          }
+          if (row.t === 'bars') {
+            let d = '';
+            for (let c = 0; c < row.modules.length; c++) if (row.modules[c] === '1') d += 'M' + c + ' 0h1v1h-1z';
+            return (
+              <div key={i} style={{ display: 'flex', justifyContent: 'center' }}>
+                <svg viewBox={'0 0 ' + row.modules.length + ' 1'} preserveAspectRatio="none" shapeRendering="crispEdges"
+                  style={{ width: dots(row.modules.length * row.module), height: dots(row.h), display: 'block' }}>
                   <path d={d} fill="#000" />
                 </svg>
               </div>

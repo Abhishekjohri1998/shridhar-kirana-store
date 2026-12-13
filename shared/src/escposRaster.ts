@@ -17,6 +17,8 @@ const GS = 0x1d;
  */
 export function encodeRasterEscPos(
   bits: Uint8Array, width: number, height: number, speed: PrintSpeed | string | undefined,
+  /** A label (build 107): every row is sent, blank ones too, and nothing is fed after. */
+  exact = false,
 ): Uint8Array {
   const bpr = Math.ceil(width / 8);
   const bandRows = bandRowsFor(speed);
@@ -25,9 +27,9 @@ export function encodeRasterEscPos(
     return true;
   };
   let top = 0;
-  while (top < height && blank(top)) top++;
+  while (!exact && top < height && blank(top)) top++;
   let bottom = height - 1;
-  while (bottom >= top && blank(bottom)) bottom--;
+  while (!exact && bottom >= top && blank(bottom)) bottom--;
 
   const order: Array<number[] | { from: number; to: number }> = [[ESC, 0x40], [ESC, 0x61, 0x00]];
 
@@ -36,7 +38,7 @@ export function encodeRasterEscPos(
     order.push([GS, 0x76, 0x30, 0x00, bpr & 0xff, (bpr >> 8) & 0xff, h & 0xff, (h >> 8) & 0xff]);
     order.push({ from: s * bpr, to: (s + h) * bpr });
   }
-  order.push([ESC, 0x64, 0x04]); // feed 4 lines so the slip clears the tear bar
+  if (!exact) order.push([ESC, 0x64, 0x04]); // feed 4 lines so the slip clears the tear bar
 
   const size = order.reduce((n, o) => n + (Array.isArray(o) ? o.length : o.to - o.from), 0);
   const out = new Uint8Array(size);

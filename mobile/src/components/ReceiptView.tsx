@@ -25,9 +25,35 @@ export function ReceiptView({ doc, width = 300 }: { doc: ReceiptDoc; width?: num
           row.bits.forEach((bits, r) => {
             for (let c = 0; c < bits.length; c++) if (bits[c] === '1') d += 'M' + c + ' ' + r + 'h1v1h-1z';
           });
+          if (row.side && row.side.length) {
+            // A label: the code at the left, the words beside it.
+            return (
+              <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: px(8), padding: px(row.quiet * row.dot) }}>
+                <Svg width={px(n * row.dot)} height={px(n * row.dot)} viewBox={'0 0 ' + n + ' ' + n}>
+                  <Path d={d} fill="#000" />
+                </Svg>
+                <View style={{ flex: 1 }}>
+                  {row.side.map((s, k) => (
+                    <Text key={k} style={[styles.text, { fontSize: px(s.size), lineHeight: px(s.size) * 1.5, fontWeight: s.bold ? '700' : '400' }]}>{s.text}</Text>
+                  ))}
+                </View>
+              </View>
+            );
+          }
           return (
             <View key={i} style={{ alignItems: 'center', paddingVertical: px(row.quiet * row.dot) }}>
               <Svg width={px(n * row.dot)} height={px(n * row.dot)} viewBox={'0 0 ' + n + ' ' + n}>
+                <Path d={d} fill="#000" />
+              </Svg>
+            </View>
+          );
+        }
+        if (row.t === 'bars') {
+          let d = '';
+          for (let c = 0; c < row.modules.length; c++) if (row.modules[c] === '1') d += 'M' + c + ' 0h1v1h-1z';
+          return (
+            <View key={i} style={{ alignItems: 'center' }}>
+              <Svg width={px(row.modules.length * row.module)} height={px(row.h)} viewBox={'0 0 ' + row.modules.length + ' 1'} preserveAspectRatio="none">
                 <Path d={d} fill="#000" />
               </Svg>
             </View>

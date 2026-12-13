@@ -547,7 +547,14 @@ function paymentSlips() {
   check('the time it came in', said.includes(shared.stamp(slip.at)));
   check('who paid: name and phone on one line', said.includes('Ramesh|9886012345'));
   check('what came in, large and bold', doc.rows.some((r) => r.t === 'kv' && r.left === 'Received' && r.right === '500' && r.bold === true && r.size === 30));
-  check('what is left now', said.includes('Balance now|1200'));
+  check('what is left after it (build 107)', said.includes('Balance|1200'));
+  check('and the old balance before it, above what came in', said.indexOf('Old bal.|1700') >= 0 && said.indexOf('Old bal.|1700') < said.indexOf('Received|500'));
+  const told = shared.buildPaymentReceipt({ ...slip, before: 11255, amount: 7000, balance: 4255 }, settings, en)
+    .rows.filter((r) => r.t === 'kv').map((r) => r.left + '|' + r.right);
+  check('the shop\'s own case: 11255, paid 7000, leaves 4255', told.join() === 'Ramesh|9886012345,Old bal.|11255,Received|7000,Balance|4255', told.join());
+  // A bill of 5396 came after the payment: the slip still says what was left that day.
+  eq('the balance after a payment is worked back past later bills',
+    shared.balanceAsOf(9651, [{ at: '2026-12-10T05:00:00Z', total: 5396, paid: 0 }], [{ at: '2026-12-08T14:22:00Z', amount: 7000 }], '2026-12-08T14:22:00Z'), 4255);
   check('the remarks', said.includes('Note: Cash'));
   check('the shop footer at the foot', said[said.length - 2] === 'Thank you, Visit again!');
   check('the paper width is the shop\'s roll', doc.width === shared.paperProfile('58mm').dots);
@@ -555,17 +562,17 @@ function paymentSlips() {
     .rows.map((r) => (r.t === 'kv' ? r.left + '|' + r.right : r.t === 'center' ? r.text : r.t));
   check('money held for them reads as Advance', held.includes('Advance|150') && !held.some((s) => String(s).startsWith('Note')));
   const unknown = shared.buildPaymentReceipt({ ...slip, balance: undefined }, settings, en).rows;
-  check('no balance known: no balance line', !unknown.some((r) => r.t === 'kv' && (r.left === 'Balance now' || r.left === 'Advance')));
+  check('no balance known: no balance line', !unknown.some((r) => r.t === 'kv' && (r.left === 'Balance' || r.left === 'Old bal.' || r.left === 'Advance')));
   check('a typed English slip goes as the printer\'s own text', shared.receiptAsText(doc) !== null);
   const kn = shared.buildPaymentReceipt({ ...slip, customer: { name: 'Ramesh', nameKn: 'ರಮೇಶ್', phone: '' } },
     { ...settings, language: 'kn' }, shared.receiptLabelsFor('kn'));
   const knSaid = kn.rows.map((r) => (r.t === 'center' ? r.text : r.t === 'kv' ? r.left + '|' + r.right : r.t));
   check('in Kannada: its heading, the name in Kannada, what came in',
-    knSaid.includes('ಪಾವತಿ ರಸೀದಿ') && knSaid.includes('ಹೆಸರು|ರಮೇಶ್') && knSaid.includes('ಪಡೆದ ಹಣ|500') && knSaid.includes('ಈಗಿನ ಬಾಕಿ|1200'),
+    knSaid.includes('ಪಾವತಿ ರಸೀದಿ') && knSaid.includes('ಹೆಸರು|ರಮೇಶ್') && knSaid.includes('ಪಡೆದ ಹಣ|500') && knSaid.includes('ಹಳೆ ಬಾಕಿ|1700') && knSaid.includes('ಬಾಕಿ|1200'),
     JSON.stringify(knSaid));
   const text = shared.paymentAsText(slip, 'Shridhar Kirani Stores', en);
   check('as text for WhatsApp from the website',
-    text.startsWith('Shridhar Kirani Stores\nPAYMENT RECEIPT · ') && text.includes('\nRamesh\nReceived: ₹500\nBalance now: ₹1,200\nNote: Cash'), text);
+    text.startsWith('Shridhar Kirani Stores\nPAYMENT RECEIPT · ') && text.includes('\nRamesh\nOld bal.: ₹1,700\nReceived: ₹500\nBalance: ₹1,200\nNote: Cash'), text);
   eq('the shared picture\'s file name', shared.paymentSlipName({ amount: 500, at: '2026-12-09T10:30:00' }), 'payment-2026-12-09-500.png');
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const [app, file] of [['tablet', 'mobile/src/screens/CustomersScreen.tsx'], ['web', 'client/src/pages/CustomersPage.tsx']]) {
@@ -643,7 +650,21 @@ function build105() {
     { shopName: 'Shridhar Kirani Stores', footer: 'Thank you', paper: '58mm', language: 'en' });
   const qrRow = card.rows.find((r) => r.t === 'qr');
   check('the card carries the code', qrRow && qrRow.bits.join('') === bits.join(''));
-  check('about half the roll across', qrRow && qrRow.bits.length * qrRow.dot > 384 * 0.3 && qrRow.bits.length * qrRow.dot < 384 * 0.6, qrRow && String(qrRow.dot));
+  // Build 107: a 2 x 1 inch sticker -- the code, the name and the number, nothing else.
+  eq('the label is one inch tall', card.height, 200);
+  check('the code fits its height', qrRow && (qrRow.bits.length + 2 * qrRow.quiet) * qrRow.dot <= 200, qrRow && String(qrRow.dot));
+  eq('beside it: the name and the phone', qrRow && qrRow.side.map((s) => s.text), ['Ramesh', '9886012345']);
+  check('no shop name, no footer', card.rows.every((r) => r.t === 'space' || r.t === 'qr'));
+  eq('a taller sticker when asked', shared.buildCustomerCard({ id: 'p9', name: 'R' }, { paper: '58mm' }, 40).height, 320);
+  eq('a silly height is the usual inch', shared.labelDots('abc'), 200);
+  const bl = shared.buildBarcodeLabel({ code: '8901725010218', modules: '101'.repeat(31) + '10', title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, 25);
+  eq('a barcode label: name, price, bars, digits', bl.rows.map((r) => (r.t === 'center' ? r.text : r.t)), ['space', 'Players', 'Max price Rs 110 / Packet', 'bars', '8901725010218']);
+  eq('one inch tall too', bl.height, 200);
+  check('the bars take what the words leave', bl.rows[3].h === 200 - 2 - 30 - 30 - 27 - 4, String(bl.rows[3].h));
+  eq('a label is never the printer\'s own text', shared.canPrintAsText(bl), false);
+  const exact = shared.encodeRasterEscPos(new Uint8Array(48 * 200), 384, 200, 'fast', true);
+  const usual = shared.encodeRasterEscPos(new Uint8Array(48 * 200), 384, 200, 'fast');
+  check('a label goes out whole, blank rows and all, with no feed after', exact.length > 48 * 200 && usual.length < 20 && !(exact[exact.length - 3] === 0x1b && exact[exact.length - 2] === 0x64), exact.length + ' / ' + usual.length);
   eq('a card goes to the printer as a picture', shared.canPrintAsText(card), false);
   eq('its file name', shared.customerCardName({ id: 'p919886012345' }), 'customer-p919886012345.png');
   // The camera, and the Stock tab.
@@ -823,6 +844,16 @@ async function main() {
     eq('marking the same year twice keeps one', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 2025, given: true, note: 'Again' })).body.customer.gifts.map((g) => g.note ?? ''), ['Again']);
     eq('an unknown customer is a 404', (await call('/customers/nobody/gift', 'POST', { year: 2026, given: true })).status, 404);
     eq('a silly year is refused', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 1999, given: true })).status, 400);
+
+    console.log('\nThe old balance is dated when they were last in (build 107)');
+    const od = (await call('/customers', 'POST', { name: 'Old Date', phone: '9000000780' })).body;
+    await call('/bills', 'POST', { lines: [{ itemId: 'o1', qty: 1, rate: 1000 }], customerId: od.id, paid: 0 });
+    await sleep(15);
+    const odPay = (await call('/customers/' + od.id + '/payments', 'POST', { amount: 400 })).body.payment;
+    eq('beside the customer: the day they paid, not the old bill', (await call('/customers/' + od.id)).body.balanceAt, odPay.at);
+    await sleep(15);
+    const odNext = (await call('/bills', 'POST', { lines: [{ itemId: 'o2', qty: 1, rate: 50 }], customerId: od.id, paid: 0 })).body;
+    eq('and on their next bill', odNext.previousBalance + ' ' + odNext.previousBalanceAt, '600 ' + odPay.at);
 
     console.log('\nHidden lines reach the saved bill');
     const hid = (await call('/bills', 'POST', { lines: [

@@ -25,7 +25,7 @@ import {
   type Payment,
   whatsappNumber, oldBalanceOf,
   paymentAsText, pickLang, type PaymentSlip,
-  balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear,
+  balanceAsOf, balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
@@ -78,6 +78,14 @@ export function CustomersPage() {
     } finally {
       setGiftBusy(false);
     }
+  };
+  /** The sticker's height in mm, as typed (build 107): 25 is the shop's 1 inch label. Kept on this computer. */
+  const [labelMm, setLabelMmState] = useState(() => {
+    try { return localStorage.getItem('shridhar.labelMm') ?? '25'; } catch { return '25'; }
+  });
+  const setLabelMm = (v: string) => {
+    setLabelMmState(v);
+    try { localStorage.setItem('shridhar.labelMm', v); } catch { /* this visit only */ }
   };
   /** The customer's QR card (build 105), on show to print or share. */
   const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
@@ -185,8 +193,15 @@ export function CustomersPage() {
     at: p.at,
     note: p.note,
     customer: open ? { name: open.customer.name, nameKn: open.customer.nameKn, phone: open.customer.phone } : null,
-    balance: open ? open.customer.balance : null,
+    // The balance once it was paid, not as it is now: later bills and payments are taken back off.
+    balance: open ? balanceAsOf(open.customer.balance, open.bills, open.payments ?? [], p.at) : null,
   });
+  /** "Old balance 11255 · balance after 4255" for the slip on screen. */
+  const slipFigures = (p: Payment): string => {
+    const after = slipOf(p).balance;
+    if (after == null) return '';
+    return t('pay.oldThenNew', { before: money(Math.round((after + p.amount) * 100) / 100), after: money(after) });
+  };
   const slipDo = async (job: () => Promise<void>, failed: string, done?: string) => {
     setSlip((s) => (s ? { ...s, done: null, error: null } : s));
     try {
@@ -696,9 +711,7 @@ export function CustomersPage() {
                 {stamp(slip.payment.at)}{slip.payment.note ? ' · ' + slip.payment.note : ''}
               </p>
               <p className="muted small">
-                {open.customer.balance < 0
-                  ? t('pay.advanceNow', { amount: money(-open.customer.balance) })
-                  : t('pay.balanceNow', { amount: money(open.customer.balance) })}
+                {slipFigures(slip.payment)}
               </p>
               <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 0 }}>
                 <button className="btn" disabled={printer.busy} onClick={() => printSlip(slip.payment)}>
@@ -773,15 +786,20 @@ export function CustomersPage() {
               {card.error ? <p className="error">{card.error}</p> : null}
               {card.done ? <p className="muted small">{card.done}</p> : null}
               <div style={{ maxWidth: 280 }}>
-                <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, shop.receiptLabels)} />
+                <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, readLabelMm(labelMm))} />
               </div>
+              <label className="row" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
+                <span className="muted small">{t('cs.labelMm')}</span>
+                <input className="input" style={{ maxWidth: 90 }} inputMode="decimal" value={labelMm}
+                  onChange={(e) => setLabelMm(e.target.value.replace(/[^\d.]/g, '').slice(0, 5))} />
+              </label>
               <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 0 }}>
                 <button className="btn" disabled={printer.busy}
-                  onClick={() => void cardDo(() => printer.printCard(open.customer, shop.settings), t('hist.couldNotPrint'), t('cs.qrPrinted'))}>
+                  onClick={() => void cardDo(() => printer.printCard(open.customer, shop.settings, readLabelMm(labelMm)), t('hist.couldNotPrint'), t('cs.qrPrinted'))}>
                   {printer.busy ? t('hist.printing') : t('cs.qrPrint')}
                 </button>
                 <button className="btn plain" disabled={printer.busy}
-                  onClick={() => void cardDo(() => printer.shareCard(open.customer, shop.settings), t('pay.couldNotShare'))}>
+                  onClick={() => void cardDo(() => printer.shareCard(open.customer, shop.settings, readLabelMm(labelMm)), t('pay.couldNotShare'))}>
                   {t('hist.share')}
                 </button>
                 <button className="btn plain" onClick={() => setCard(null)}>{t('common.close')}</button>

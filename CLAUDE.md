@@ -126,6 +126,19 @@ there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` ta
   gift given".
 - The list puts 🎁 on customers who got this year's gift; the filters are `gifted` and `noGift`.
 
+**Build 107:**
+- **Payment slips** show the old balance, what was received and the balance after it, as of the
+  payment's own time (`PaymentSlip.before`/`balance`, `balanceAsOf` in both `slipOf`), not the
+  balance now.
+- **Old balance date:** `previousBalanceAt` and `balanceAt` are the customer's newest bill or
+  payment (`lastSeen` in both stores), null when nothing is owed.
+- **Labels (2 x 1 inch stickers):** a `ReceiptDoc` with `height` is a label: drawn exactly that
+  tall and sent whole with no feed (`encodeRasterEscPos(..., exact)`).
+  - `buildCustomerCard` is now a label: QR at the left, name and phone beside it (`qr` row `side`).
+  - `buildBarcodeLabel` (row kind `bars`) replaces `labelBytes` for stock's `print-labels`, which
+    sends `heightMm`. The height is typed in mm where the label is printed (default 25).
+- Commit trailer from this build: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

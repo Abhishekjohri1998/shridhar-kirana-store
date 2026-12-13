@@ -575,7 +575,8 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
       if (!labels.length) answer = { ok: false, error: 'Nothing to print' };
       else {
         try {
-          await printer.printLabels(labels, Number(msg.copies) || 1);
+          // The sticker's height comes with the request (build 107); absent, the usual inch.
+          await printer.printLabels(labels, Number(msg.copies) || 1, Number((msg as { heightMm?: unknown }).heightMm) || undefined);
           answer = { ok: true };
         } catch (err) {
           answer = { ok: false, error: err instanceof Error ? err.message : String(err) };

@@ -58,17 +58,24 @@ export function paymentAsText(
     amount: number; at: string; note?: string;
     customer?: { name: string; nameKn?: string } | null;
     balance?: number | null;
+    before?: number | null;
   },
   shopName: string,
-  labels: { payTitle: string; received: string; balanceNow: string; advance: string; note: string },
+  labels: { payTitle: string; received: string; balance: string; oldBalance: string; advance: string; note: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
   const out = [shopName, labels.payTitle + ' · ' + new Date(slip.at).toLocaleString('en-IN'), ''];
   const name = slip.customer ? (slip.customer.name || slip.customer.nameKn || '').trim() : '';
   if (name) out.push(name);
+  const known = slip.balance != null && Number.isFinite(slip.balance);
+  if (known) {
+    const before = slip.before != null && Number.isFinite(slip.before) ? slip.before : (slip.balance as number) + slip.amount;
+    out.push((before < 0 ? labels.advance : labels.oldBalance) + ': ' + rupees(Math.abs(before)));
+  }
   out.push(labels.received + ': ' + rupees(slip.amount));
-  if (slip.balance != null && Number.isFinite(slip.balance)) {
-    out.push((slip.balance < 0 ? labels.advance : labels.balanceNow) + ': ' + rupees(Math.abs(slip.balance)));
+  if (known) {
+    const after = slip.balance as number;
+    out.push((after < 0 ? labels.advance : labels.balance) + ': ' + rupees(Math.abs(after)));
   }
   const note = (slip.note ?? '').trim();
   if (note) out.push(labels.note + ': ' + note);
