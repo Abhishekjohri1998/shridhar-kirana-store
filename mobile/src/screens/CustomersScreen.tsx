@@ -6,7 +6,7 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
-  balanceStep, parseBalance, setBalanceAt, buildCustomerCard,
+  balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { DateTimeField } from '../components/DateTimeField';
@@ -116,6 +116,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   const showWords: Record<CustomerShow, string> = {
     all: t('cs.showAll'), owes: t('cs.showOwes'), advance: t('cs.showAdvance'),
     notCome: t('cs.showNotCome'), never: t('cs.showNever'), new: t('cs.showNew'),
+    gifted: t('cs.showGifted', { year: giftYear() }), noGift: t('cs.showNoGift'),
   };
   const sortWords: Record<CustomerSort, string> = {
     name: t('cs.sortName'), town: t('cs.sortTown'), balance: t('cs.sortBalance'), lastVisit: t('cs.sortLastVisit'),
@@ -266,7 +267,24 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   };
 
   // Another customer (or none): the slip on show belonged to the last one.
-  useEffect(() => { setSlip(null); setCard(null); }, [open?.customer.id]);
+  useEffect(() => { setSlip(null); setCard(null); setGiftNote(''); }, [open?.customer.id]);
+  /** This year's Diwali gift (build 106): what was given, as typed, and a save in progress. */
+  const [giftNote, setGiftNote] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const markGift = async (given: boolean) => {
+    if (!open) return;
+    setGiftBusy(true);
+    try {
+      const got = await api.setGift(open.customer.id, { year: giftYear(), given, ...(given && giftNote.trim() ? { note: giftNote.trim() } : {}) });
+      setOpen((o) => (o ? { ...o, customer: got.customer } : o));
+      setGiftNote('');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGiftBusy(false);
+    }
+  };
   /** The customer's QR card (build 105), on show to print or share. */
   const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
   const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
@@ -479,7 +497,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               {townHead ? <Text style={styles.townHead}>{townOf(c) || t('cs.noTown')}</Text> : null}
               <Pressable style={styles.row} onPress={() => void openCustomer(c)}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.name}>{c.name || t('cs.unnamed')}</Text>
+                  <Text style={styles.name}>{(c.name || t('cs.unnamed')) + (giftOf(c, giftYear()) ? ' 🎁' : '')}</Text>
                   <Text style={styles.small}>{detail}</Text>
                 </View>
                 <View style={styles.right}>
@@ -619,6 +637,45 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             {open.customer.whatsapp ? (
               <Text style={styles.small}>{t('cust.whatsapp')}: {open.customer.whatsapp}</Text>
             ) : null}
+
+            {/* This year's Diwali gift (build 106): given or not, at a glance on the profile. */}
+            {(() => {
+              const year = giftYear();
+              const gift = giftOf(open.customer, year);
+              const earlier = (open.customer.gifts ?? []).filter((g) => g.year !== year).map((g) => g.year);
+              return (
+                <View style={[styles.giftBox, gift ? styles.giftBoxGiven : null]}>
+                  <Text style={styles.giftTitle}>🎁 {t('cs.gift', { year })}</Text>
+                  {gift ? (
+                    <>
+                      <Text style={styles.giftGiven}>✓ {t('cs.giftGiven', { date: stamp(gift.at) })}{gift.note ? ' · ' + gift.note : ''}</Text>
+                      <Button
+                        label={t('cs.giftUndo')}
+                        tone="plain"
+                        disabled={giftBusy}
+                        onPress={() => Alert.alert(t('cs.giftUndo'), t('cs.giftUndoAsk', { year }), [
+                          { text: t('common.close'), style: 'cancel' },
+                          { text: t('cs.giftUndo'), style: 'destructive', onPress: () => void markGift(false) },
+                        ])}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.giftNone}>{t('cs.giftNone')}</Text>
+                      <TextInput
+                        style={styles.giftInput}
+                        value={giftNote}
+                        placeholder={t('cs.giftNote')}
+                        placeholderTextColor={C.faint}
+                        onChangeText={setGiftNote}
+                      />
+                      <Button label={'🎁 ' + t('cs.giftMark')} disabled={giftBusy} onPress={() => void markGift(true)} />
+                    </>
+                  )}
+                  {earlier.length ? <Text style={styles.small}>{t('cs.giftEarlier', { years: earlier.join(', ') })}</Text> : null}
+                </View>
+              );
+            })()}
 
             <View style={{ height: 10 }} />
             <Button
@@ -1014,6 +1071,12 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
 }
 
 const styles = StyleSheet.create({
+  giftBox: { marginTop: 10, padding: 12, gap: 6, borderRadius: R.md, borderWidth: 1, borderColor: C.line, backgroundColor: C.well },
+  giftBoxGiven: { borderColor: C.accentEdge, backgroundColor: C.accentWash },
+  giftTitle: { fontSize: 15, fontWeight: '800', color: C.ink },
+  giftGiven: { fontSize: 17, fontWeight: '800', color: C.accentDeep },
+  giftNone: { fontSize: 15, fontWeight: '700', color: C.soft },
+  giftInput: { borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: C.ink, backgroundColor: C.card },
   wrap: { flex: 1, backgroundColor: C.bg },
   // Capped and centred so a tablet does not stretch a list of names across a foot of glass.
   content: { padding: 12, paddingBottom: 24, width: '100%', maxWidth: 820, alignSelf: 'center' },

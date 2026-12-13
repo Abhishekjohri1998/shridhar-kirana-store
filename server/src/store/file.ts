@@ -3,10 +3,12 @@ import path from 'node:path';
 import {
   DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, liteBill, customerMatches, lastPriceOf, round2, roundToStep,
   type Bill, type Customer, type Item, type Payment, type Quotation, type Settings, type TodaySummary,
+  type CustomerGift,
 } from '@shridhar/shared';
 import {
   DuplicateClientId, contactsOf, customerBalance, dayBounds, inactiveCutoff, makeCustomerId, makePaymentId,
   type BookSnapshot, type NewBill, type Repo,
+  withGift,
 } from './types';
 
 type CustomerRow = {
@@ -30,6 +32,7 @@ type CustomerRow = {
   totalPaid: number;
   billCount: number;
   lastVisit: string | null;
+  gifts?: CustomerGift[];
 };
 
 type Db = {
@@ -428,6 +431,18 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         db.customers.push(fresh);
         await flush();
         return toCustomer(fresh);
+      });
+    },
+
+    setCustomerGift(id, year, gift) {
+      return serial(async () => {
+        const row = db.customers.find((c) => c.id === id);
+        if (!row) return null;
+        const gifts = withGift(row.gifts, year, gift);
+        if (gifts.length) row.gifts = gifts;
+        else delete row.gifts;
+        await flush();
+        return toCustomer(row);
       });
     },
 

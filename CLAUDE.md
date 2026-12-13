@@ -118,6 +118,14 @@ there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` ta
   (`readPenStrip`). `KEEP_IN_VIEW` scrolls the stock box in use above the keyboard.
 - Item suggestions ask stock for 40 (`SUGGEST_LIMIT`), so a group's name lists the whole group.
 
+**Build 106: Diwali gifts.**
+- Stored on the customer: `Customer.gifts` is a list of `{year, at, note?}`.
+- `POST /customers/:id/gift {year, given, note}` saves one (`Repo.setCustomerGift`, `withGift`).
+  Customer edits keep the gifts.
+- The profile shows this year's gift (`giftYear`: a January mark counts for last Diwali), or "Mark
+  gift given".
+- The list puts 🎁 on customers who got this year's gift; the filters are `gifted` and `noGift`.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

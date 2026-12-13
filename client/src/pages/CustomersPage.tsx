@@ -25,7 +25,7 @@ import {
   type Payment,
   whatsappNumber, oldBalanceOf,
   paymentAsText, pickLang, type PaymentSlip,
-  balanceStep, parseBalance, setBalanceAt, buildCustomerCard,
+  balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
@@ -62,6 +62,23 @@ export function CustomersPage() {
   const [bill, setBill] = useState<Bill | null>(null);
   /** A payment's slip (build 102): printed or shared, straight after it is taken or from the list. */
   const [slip, setSlip] = useState<{ payment: Payment; saved: boolean; done: string | null; error: string | null } | null>(null);
+  /** This year's Diwali gift (build 106): what was given, as typed, and a save in progress. */
+  const [giftNote, setGiftNote] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const markGift = async (given: boolean) => {
+    if (!open) return;
+    setGiftBusy(true);
+    try {
+      const got = await api.setGift(open.customer.id, { year: giftYear(), given, ...(given && giftNote.trim() ? { note: giftNote.trim() } : {}) });
+      setOpen((o) => (o ? { ...o, customer: got.customer } : o));
+      setGiftNote('');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGiftBusy(false);
+    }
+  };
   /** The customer's QR card (build 105), on show to print or share. */
   const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
   const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
@@ -160,7 +177,7 @@ export function CustomersPage() {
   };
 
   // Another customer (or none): the slip on show belonged to the last one.
-  useEffect(() => { setSlip(null); setCard(null); }, [open?.customer.id]);
+  useEffect(() => { setSlip(null); setCard(null); setGiftNote(''); }, [open?.customer.id]);
 
   /** A payment's slip, with the open customer's balance as the book has it now. */
   const slipOf = (p: Payment): PaymentSlip => ({
@@ -242,6 +259,7 @@ export function CustomersPage() {
   const showWords: Record<CustomerShow, string> = {
     all: t('cs.showAll'), owes: t('cs.showOwes'), advance: t('cs.showAdvance'),
     notCome: t('cs.showNotCome'), never: t('cs.showNever'), new: t('cs.showNew'),
+    gifted: t('cs.showGifted', { year: giftYear() }), noGift: t('cs.showNoGift'),
   };
   const sortWords: Record<CustomerSort, string> = {
     name: t('cs.sortName'), town: t('cs.sortTown'), balance: t('cs.sortBalance'), lastVisit: t('cs.sortLastVisit'),
@@ -480,7 +498,10 @@ export function CustomersPage() {
               {townHead ? <div className="muted small town-head">{townOf(c) || t('cs.noTown')}</div> : null}
               <button className="list-row" onClick={() => void openCustomer(c)}>
                 <span className="grow">
-                  <span style={{ display: 'block', fontWeight: 700 }}>{customerName(c, shop.lang) || t('cs.unnamed')}</span>
+                  <span style={{ display: 'block', fontWeight: 700 }}>
+                    {customerName(c, shop.lang) || t('cs.unnamed')}
+                    {giftOf(c, giftYear()) ? <span title={t('cs.giftGivenShort')}> 🎁</span> : null}
+                  </span>
                   <span className="muted small">
                     {townOf(c) && view.sort !== 'town' ? townOf(c) + ' · ' : ''}
                     {c.phone || t('cs.noNumber')} ·{' '}
@@ -630,6 +651,39 @@ export function CustomersPage() {
           {open.customer.whatsapp ? (
             <p className="muted small"><strong>{t('cust.whatsapp')}:</strong> {open.customer.whatsapp}</p>
           ) : null}
+
+          {/* This year's Diwali gift (build 106): given or not, at a glance on the profile. */}
+          {(() => {
+            const year = giftYear();
+            const gift = giftOf(open.customer, year);
+            const earlier = (open.customer.gifts ?? []).filter((g) => g.year !== year).map((g) => g.year);
+            return (
+              <div className={'card gift-card' + (gift ? ' given' : '')} style={{ padding: 12, marginBottom: 12 }}>
+                <p style={{ fontWeight: 700, margin: '0 0 4px' }}>🎁 {t('cs.gift', { year })}</p>
+                {gift ? (
+                  <>
+                    <p style={{ margin: '0 0 6px', fontSize: '1.1rem', fontWeight: 700, color: 'var(--brand-700)' }}>
+                      ✓ {t('cs.giftGiven', { date: stamp(gift.at) })}{gift.note ? ' · ' + gift.note : ''}
+                    </p>
+                    <button className="btn plain slim" disabled={giftBusy}
+                      onClick={() => { if (window.confirm(t('cs.giftUndoAsk', { year }))) void markGift(false); }}>
+                      {t('cs.giftUndo')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="muted" style={{ margin: '0 0 6px', fontWeight: 700 }}>{t('cs.giftNone')}</p>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <input className="input" style={{ flex: 1, minWidth: 160 }} value={giftNote} placeholder={t('cs.giftNote')}
+                        onChange={(e) => setGiftNote(e.target.value)} />
+                      <button className="btn" disabled={giftBusy} onClick={() => void markGift(true)}>{t('cs.giftMark')}</button>
+                    </div>
+                  </>
+                )}
+                {earlier.length ? <p className="muted small" style={{ margin: '6px 0 0' }}>{t('cs.giftEarlier', { years: earlier.join(', ') })}</p> : null}
+              </div>
+            );
+          })()}
 
           {slip ? (
             <div className="card pay-slip" style={{ padding: 12, marginBottom: 12 }}>

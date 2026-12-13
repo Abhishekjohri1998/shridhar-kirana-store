@@ -7,7 +7,7 @@ import type { Customer, Lang } from './types';
  */
 
 /** Which customers show. */
-export const CUSTOMER_SHOWS = ['all', 'owes', 'advance', 'notCome', 'never', 'new'] as const;
+export const CUSTOMER_SHOWS = ['all', 'owes', 'advance', 'notCome', 'never', 'new', 'gifted', 'noGift'] as const;
 export type CustomerShow = (typeof CUSTOMER_SHOWS)[number];
 
 /** How they are ordered. */
@@ -68,9 +68,22 @@ const time = (iso: string | null | undefined) => {
   return Number.isFinite(t) ? t : -Infinity;
 };
 
+/**
+ * The year a Diwali gift is for (build 106): this calendar year. Diwali falls in October or
+ * November, so a gift marked in the first weeks of the year is still for last year's.
+ */
+export function giftYear(now = new Date()): number {
+  return now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+}
+
+/** Their gift for `year`, if they were given one. */
+export function giftOf(c: { gifts?: { year: number; at: string; note?: string }[] }, year: number) {
+  return (c.gifts ?? []).find((g) => g.year === year) ?? null;
+}
+
 /** Whether one customer belongs under `show`. */
 export function customerShows(
-  c: Pick<Customer, 'balance' | 'billCount' | 'lastVisit' | 'since'>,
+  c: Pick<Customer, 'balance' | 'billCount' | 'lastVisit' | 'since' | 'gifts'>,
   view: Pick<CustomerView, 'show' | 'days'>,
   now = new Date(),
 ): boolean {
@@ -86,6 +99,11 @@ export function customerShows(
       return c.billCount === 0;
     case 'new':
       return time(c.since) >= now.getTime() - NEW_CUSTOMER_DAYS * DAY_MS;
+    // This year's Diwali gift (build 106): given, or not yet.
+    case 'gifted':
+      return giftOf(c, giftYear(now)) != null;
+    case 'noGift':
+      return giftOf(c, giftYear(now)) == null;
     default:
       return true;
   }
@@ -133,7 +151,7 @@ export function filterCustomers<T extends Customer>(list: readonly T[], view: Cu
 
 /** How many of each `show` there are in `list`, for the counts on the chips. */
 export function customerShowCounts(list: readonly Customer[], days: number, now = new Date()): Record<CustomerShow, number> {
-  const out = { all: 0, owes: 0, advance: 0, notCome: 0, never: 0, new: 0 } as Record<CustomerShow, number>;
+  const out = { all: 0, owes: 0, advance: 0, notCome: 0, never: 0, new: 0, gifted: 0, noGift: 0 } as Record<CustomerShow, number>;
   for (const c of list) for (const show of CUSTOMER_SHOWS) if (customerShows(c, { show, days }, now)) out[show] += 1;
   return out;
 }

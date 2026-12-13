@@ -658,8 +658,31 @@ function build105() {
     && rd('client/src/lib/useStockSuggest.ts').includes('api.stockItems(q, SUGGEST_LIMIT)') && rd('server/src/routes.ts').includes('.max(50).default(8)'));
 }
 
+/* Build 106: Diwali gifts on the customer. */
+function gifts() {
+  console.log('\nDiwali gifts (build 106)');
+  eq('a gift in November is for that year', shared.giftYear(new Date(2026, 10, 2)), 2026);
+  eq('one marked in January is for last Diwali', shared.giftYear(new Date(2027, 0, 5)), 2026);
+  const c = { balance: 0, billCount: 3, lastVisit: null, since: '2026-01-01', gifts: [{ year: 2026, at: '2026-11-02T10:00:00Z', note: 'Sweets box' }, { year: 2025, at: '2025-10-20T10:00:00Z' }] };
+  const now = new Date(2026, 10, 10);
+  eq('this year\'s gift is found', shared.giftOf(c, 2026).note, 'Sweets box');
+  eq('a year with none is null', shared.giftOf(c, 2024), null);
+  check('listed under Gift given', shared.customerShows(c, { show: 'gifted', days: 30 }, now) && !shared.customerShows(c, { show: 'noGift', days: 30 }, now));
+  check('one with only last year\'s is under No gift yet', shared.customerShows({ ...c, gifts: [c.gifts[1]] }, { show: 'noGift', days: 30 }, now));
+  check('one with none at all too', shared.customerShows({ ...c, gifts: undefined }, { show: 'noGift', days: 30 }, now));
+  const counts = shared.customerShowCounts([c, { ...c, gifts: undefined }], 30, now);
+  eq('the chips count them', [counts.gifted, counts.noGift], [1, 1]);
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  for (const f of ['client/src/pages/CustomersPage.tsx', 'mobile/src/screens/CustomersScreen.tsx']) {
+    const src = rd(f);
+    check(f + ': the profile shows this year\'s gift and marks it', src.includes("t('cs.gift', { year })") && src.includes('api.setGift(') && src.includes("t('cs.giftNone')"));
+    check(f + ': the list marks who got one', src.includes("giftOf(c, giftYear()) ?"));
+  }
+}
+
 async function main() {
   offlineFlag();
+  gifts();
   build105();
   calcBilling();
   paymentSlips();
@@ -786,6 +809,20 @@ async function main() {
     eq('the same again records nothing', same.status + ' ' + same.body.payment, '200 null');
     eq('an unknown customer is a 404', (await call('/customers/nobody/set-balance', 'POST', { balance: 5 })).status, 404);
     eq('a balance that is not a number is refused', (await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 'lots' })).status, 400);
+
+    console.log('\nDiwali gifts over the API (build 106)');
+    const gc = (await call('/customers', 'POST', { name: 'Gift Guru', phone: '9000000779' })).body;
+    const given = await call('/customers/' + gc.id + '/gift', 'POST', { year: 2026, given: true, note: 'Sweets box' });
+    eq('a gift is marked', given.status + ' ' + JSON.stringify(given.body.customer.gifts.map((g) => [g.year, g.note])), '200 [[2026,"Sweets box"]]');
+    await call('/customers/' + gc.id + '/gift', 'POST', { year: 2025, given: true });
+    const edited = (await call('/customers', 'POST', { id: gc.id, name: 'Gift Guru Anna', phone: '9000000779' })).body;
+    eq('editing the customer keeps their gifts, newest first', (edited.gifts ?? []).map((g) => g.year), [2026, 2025]);
+    eq('and the profile shows them', (await call('/customers/' + gc.id)).body.customer.gifts.length, 2);
+    const undone = await call('/customers/' + gc.id + '/gift', 'POST', { year: 2026, given: false });
+    eq('taking one back leaves the other', undone.body.customer.gifts.map((g) => g.year), [2025]);
+    eq('marking the same year twice keeps one', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 2025, given: true, note: 'Again' })).body.customer.gifts.map((g) => g.note ?? ''), ['Again']);
+    eq('an unknown customer is a 404', (await call('/customers/nobody/gift', 'POST', { year: 2026, given: true })).status, 404);
+    eq('a silly year is refused', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 1999, given: true })).status, 400);
 
     console.log('\nHidden lines reach the saved bill');
     const hid = (await call('/bills', 'POST', { lines: [

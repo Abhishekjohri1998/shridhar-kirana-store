@@ -2,10 +2,12 @@ import mongoose, { Schema, type Model } from 'mongoose';
 import {
   DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, customerMatches, itemNameKey, lastPriceOf, round2, roundToStep,
   type Bill, type BillLine, type Customer, type Ink, type Payment, type Quotation, type Settings, type TodaySummary,
+  type CustomerGift,
 } from '@shridhar/shared';
 import {
   BOOK_COLLECTIONS, DuplicateClientId, contactsOf, customerBalance, dayBounds, inactiveCutoff, makeCustomerId, makePaymentId,
   upsertDoc, type BookSnapshot, type CustomerInput, type NewBill, type Repo,
+  withGift,
 } from './types';
 
 /** What is actually stored for a customer: the running figures, without the derived balance. */
@@ -28,6 +30,7 @@ type CustomerDoc = {
   totalPaid: number;
   billCount: number;
   lastVisit: string | null;
+  gifts?: CustomerGift[];
 };
 
 type SettingsDoc = Settings & { key: string };
@@ -184,6 +187,12 @@ const customerSchema = new Schema<CustomerDoc>(
     totalPaid: { type: Number, required: true, default: 0 },
     billCount: { type: Number, required: true, default: 0 },
     lastVisit: { type: String, required: false, default: null },
+    // Diwali gifts, one per year (build 106). Optional, no default: absent until the first.
+    gifts: {
+      type: [new Schema({ year: { type: Number, required: true }, at: { type: String, required: true }, note: { type: String, required: false } }, { _id: false })],
+      required: false,
+      default: undefined,
+    },
   },
   { versionKey: false },
 );
@@ -946,6 +955,18 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         await Customers.create(fresh);
       }
       return toCustomer(fresh);
+    },
+
+    async setCustomerGift(id, year, gift) {
+      const doc = await Customers.findOne({ id }).lean();
+      if (!doc) return null;
+      const gifts = withGift((doc as unknown as CustomerDoc).gifts, year, gift);
+      const next = await Customers.findOneAndUpdate(
+        { id },
+        gifts.length ? { $set: { gifts } } : { $unset: { gifts: 1 } },
+        { new: true },
+      ).lean();
+      return next ? toCustomer(next as unknown as CustomerDoc) : null;
     },
 
     async deleteCustomer(id) {

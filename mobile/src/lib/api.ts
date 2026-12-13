@@ -403,6 +403,12 @@ export const api = {
       '/customers/' + encodeURIComponent(customerId) + '/set-balance',
       { method: 'POST', body: JSON.stringify(input) },
     ),
+  /** A Diwali gift given, or taken back (build 106). */
+  setGift: (customerId: string, input: { year: number; given: boolean; note?: string }) =>
+    request<{ customer: Customer }>(
+      '/customers/' + encodeURIComponent(customerId) + '/gift',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   receivePayment: (customerId: string, input: { amount: number; at?: string; note?: string }) =>
     request<{ payment: Payment; customer: Customer }>(
       '/customers/' + encodeURIComponent(customerId) + '/payments',

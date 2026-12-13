@@ -1,5 +1,5 @@
 import { normalisePhone } from '@shridhar/shared';
-import type { Bill, BillLine, Customer, Item, LastPrice, LastPriceAsk, Payment, Quotation, Settings, TodaySummary } from '@shridhar/shared';
+import type { Bill, BillLine, Customer, CustomerGift, Item, LastPrice, LastPriceAsk, Payment, Quotation, Settings, TodaySummary } from '@shridhar/shared';
 
 export { normalisePhone };
 
@@ -197,6 +197,8 @@ export type Repo = {
   /** Matches on phone when one is given, so the same person is not stored twice. */
   upsertCustomer(input: CustomerInput): Promise<Customer>;
   deleteCustomer(id: string): Promise<boolean>;
+  /** Marks this year's (or any year's) Diwali gift given, with a note, or takes it off (null). */
+  setCustomerGift(id: string, year: number, gift: { at: string; note?: string } | null): Promise<Customer | null>;
   /** Customers whose last bill is older than `days`, oldest visit first. */
   inactiveCustomers(days: number): Promise<Customer[]>;
 
@@ -341,4 +343,11 @@ export function upsertDoc(
 /** The cutoff a customer must have been seen after to count as active. */
 export function inactiveCutoff(days: number, now = new Date()): Date {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+}
+
+/** Their gifts with `year`'s replaced: the new one put in, or none. Newest year first. */
+export function withGift(gifts: CustomerGift[] | undefined, year: number, gift: { at: string; note?: string } | null): CustomerGift[] {
+  const rest = (gifts ?? []).filter((g) => g.year !== year);
+  if (gift) rest.push({ year, at: gift.at, ...(gift.note ? { note: gift.note } : {}) });
+  return rest.sort((a, b) => b.year - a.year);
 }

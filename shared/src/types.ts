@@ -284,7 +284,12 @@ export type Customer = {
   billCount: number;
   /** ISO timestamp of their most recent bill, or null if they have none yet. */
   lastVisit: string | null;
+  /** The Diwali gifts they were given, one per year (build 106). Absent until the first. */
+  gifts?: CustomerGift[];
 };
+
+/** A Diwali gift given to a customer: the year it was for, when it was marked, and what it was. */
+export type CustomerGift = { year: number; at: string; note?: string };
 
 export type Settings = {
   shopName: string;

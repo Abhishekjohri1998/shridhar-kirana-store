@@ -445,6 +445,22 @@ api.post('/customers/:id/set-balance', handler(async (req, res) => {
   res.status(201).json({ payment, customer: await repo.getCustomer(id), before: step.before });
 }));
 
+/* A Diwali gift given (build 106), or taken back with given: false. */
+const giftBody = z.object({
+  year: z.coerce.number().int().min(2020).max(2100),
+  given: z.boolean(),
+  note: z.string().trim().max(120).optional(),
+});
+api.post('/customers/:id/gift', handler(async (req, res) => {
+  const id = z.string().trim().min(1).max(80).parse(req.params.id);
+  const body = giftBody.parse(req.body);
+  const customer = await getRepo().setCustomerGift(
+    id, body.year, body.given ? { at: new Date().toISOString(), ...(body.note ? { note: body.note } : {}) } : null,
+  );
+  if (!customer) throw new HttpError(404, 'No such customer');
+  res.json({ customer });
+}));
+
 api.post('/customers', handler(async (req, res) => {
   const body = customerBody.parse(req.body);
   if (!body.name && !body.nameKn && !body.phone) {
