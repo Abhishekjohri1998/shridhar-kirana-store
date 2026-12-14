@@ -6,7 +6,7 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
-  balanceAsOf, balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { DateTimeField } from '../components/DateTimeField';
@@ -216,7 +216,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     const target = parseBalance(pay.amount);
     const at = parseLocalInput(pay.when);
     if (!at) return null;
-    const step = balanceStep(open.customer.balance, open.bills, open.payments ?? [], setBalanceAt(at), target ?? 0);
+    const step = balanceStep(open.customer.balance, target ?? 0);
     return { ...step, target };
   })();
   const updateBalance = async () => {

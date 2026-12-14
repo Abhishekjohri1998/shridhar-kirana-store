@@ -139,6 +139,10 @@ there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` ta
     sends `heightMm`. The height is typed in mm where the label is printed (default 25).
 - Commit trailer from this build: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
 
+**Build 108:** Update balance takes the difference from the balance NOW (`balanceStep(current,
+target)`), dated the day picked, so the total afterwards is exactly what was typed. Builds 105-107
+used the balance on the day picked, which left out entries dated later (500 became 790).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

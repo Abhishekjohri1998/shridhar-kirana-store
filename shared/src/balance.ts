@@ -51,11 +51,15 @@ export interface BalanceStep {
   change: number;
 }
 
-/** What setting their balance to `target` on `at` comes to. */
-export function balanceStep(
-  current: number, bills: BillLike[], payments: PaymentLike[], at: string, target: number,
-): BalanceStep {
-  const before = balanceAsOf(current, bills, payments, at);
+/**
+ * What setting their balance to `target` comes to (build 108): the difference from what they owe
+ * NOW, whatever day it is dated. The shop types the total it wants to see: owes 290, types 500,
+ * 210 is added on the day picked and the total is 500. Builds 105-107 took the difference from the
+ * balance on the day picked, so entries dated after it were left out and came on top: the same
+ * 500 gave 790 when the 290 had been entered after that day.
+ */
+export function balanceStep(current: number, target: number): BalanceStep {
+  const before = round2(current);
   return { before, change: round2(target - before) };
 }
 

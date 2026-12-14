@@ -430,11 +430,8 @@ api.post('/customers/:id/set-balance', handler(async (req, res) => {
   const customer = await repo.getCustomer(id);
   if (!customer) throw new HttpError(404, 'No such customer');
   const at = setBalanceAt(body.at ? new Date(body.at).toISOString() : new Date().toISOString());
-  const [bills, payments] = await Promise.all([
-    repo.listBills(1_000_000, id, { lite: true }),
-    repo.listPayments(1_000_000, id),
-  ]);
-  const step = balanceStep(customer.balance, bills, payments, at, Math.round(body.balance * 100) / 100);
+  // From the balance now (build 108), so the total afterwards is exactly what was typed.
+  const step = balanceStep(customer.balance, Math.round(body.balance * 100) / 100);
   if (step.change === 0) {
     res.json({ payment: null, customer, before: step.before });
     return;

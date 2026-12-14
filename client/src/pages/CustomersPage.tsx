@@ -25,7 +25,7 @@ import {
   type Payment,
   whatsappNumber, oldBalanceOf,
   paymentAsText, pickLang, type PaymentSlip,
-  balanceAsOf, balanceStep, parseBalance, setBalanceAt, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
@@ -147,7 +147,7 @@ export function CustomersPage() {
     const target = parseBalance(pay.amount);
     const at = parseLocalInput(pay.when);
     if (!at) return null;
-    const step = balanceStep(open.customer.balance, open.bills, open.payments ?? [], setBalanceAt(at), target ?? 0);
+    const step = balanceStep(open.customer.balance, target ?? 0);
     return { ...step, target };
   })();
   const updateBalance = async () => {

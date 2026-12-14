@@ -592,17 +592,9 @@ function build105() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   // Update balance: owes 290; set 500 adds 210, set 90 records 200 paid.
   const now = new Date().toISOString();
-  eq('case 1: owes 290, set 500 -> 210 added', shared.balanceStep(290, [], [], now, 500), { before: 290, change: 210 });
-  eq('case 2: owes 290, set 90 -> 200 paid', shared.balanceStep(290, [], [], now, 90), { before: 290, change: -200 });
-  eq('the same figure changes nothing', shared.balanceStep(290, [], [], now, 290).change, 0);
-  // On a day before later entries: those come off the balance now.
-  const bills = [{ at: '2026-12-05T10:00:00.000Z', total: 300, paid: 100 }, { at: '2026-11-20T10:00:00.000Z', total: 50, paid: 0 },
-    { at: '2026-12-06T10:00:00.000Z', total: 999, paid: 0, cancelled: true }];
-  const pays = [{ at: '2026-12-07T10:00:00.000Z', amount: 150 }, { at: '2026-12-08T10:00:00.000Z', amount: -40, kind: 'oldBalance' },
-    { at: '2026-12-09T10:00:00.000Z', amount: 500, cancelled: true }];
-  // Now 140 = 50 + 200 - 150 + 40. On 1 Dec only the 50 bill was there.
-  eq('the balance on an earlier day is worked back', shared.balanceAsOf(140, bills, pays, '2026-12-01T00:00:00.000Z'), 50);
-  eq('after the last entry it is the balance now', shared.balanceAsOf(140, bills, pays, '2026-12-31T00:00:00.000Z'), 140);
+  eq('case 1: owes 290, set 500 -> 210 added', shared.balanceStep(290, 500), { before: 290, change: 210 });
+  eq('case 2: owes 290, set 90 -> 200 paid', shared.balanceStep(290, 90), { before: 290, change: -200 });
+  eq('the same figure changes nothing', shared.balanceStep(290, 290).change, 0);
   const picked = new Date(2026, 11, 1, 18, 30).toISOString();
   eq('a past minute is recorded at its end, after the rest of that minute',
     new Date(shared.setBalanceAt(picked, new Date(2026, 11, 13))).getSeconds(), 59);
@@ -818,9 +810,9 @@ async function main() {
     eq('it says what it was before', raised.body.before, 290);
     eq('and he owes 500', raised.body.customer.balance, 500);
     const back = await call('/customers/' + abhi.id + '/set-balance', 'POST', { balance: 100, at: '2020-06-01T10:00:00.000Z' });
-    eq('back-dated before everything: it was 0 then', back.body.before, 0);
-    eq('so 100 more is added, on that day', back.body.payment.amount + ' ' + back.body.payment.at.slice(0, 10), '-100 2020-06-01');
-    eq('and he owes 600 now', back.body.customer.balance, 600);
+    eq('back-dated (build 108): still from what he owes now', back.body.before, 500);
+    eq('so 400 is recorded as paid, on that day', back.body.payment.amount + ' ' + back.body.payment.at.slice(0, 10), '400 2020-06-01');
+    eq('and the total is exactly what was typed', back.body.customer.balance, 100);
     const ravi = (await call('/customers', 'POST', { name: 'Ravi', phone: '9000000778' })).body;
     await call('/bills', 'POST', { lines: [{ itemId: 'u2', qty: 1, rate: 290 }], customerId: ravi.id, paid: 0 });
     const down = await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 90 });
