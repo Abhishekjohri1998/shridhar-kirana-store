@@ -693,8 +693,23 @@ function gifts() {
   }
 }
 
+/* Build 109: a customer's bills and payments in one list, by date. */
+function timeline() {
+  console.log('\nBills and payments by date (build 109)');
+  const bills = [{ no: 409, at: '2026-12-15T05:02:00Z' }, { no: 390, at: '2026-12-13T04:57:00Z' }, { no: 259, at: '2026-12-07T06:20:00Z' }];
+  const pays = [{ id: 'a', at: '2026-12-13T11:12:00Z' }, { id: 'b', at: '2026-12-08T14:22:00Z' }];
+  eq('newest first, bills and payments mixed', shared.customerTimeline(bills, pays).map((e) => (e.kind === 'bill' ? '#' + e.bill.no : 'pay ' + e.payment.id)),
+    ['#409', 'pay a', '#390', 'pay b', '#259']);
+  eq('nothing, nothing', shared.customerTimeline([], []).length, 0);
+  for (const f of ['client/src/pages/CustomersPage.tsx', 'mobile/src/screens/CustomersScreen.tsx']) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    check(f + ': one list, by date', src.includes('customerTimeline(open.bills, open.payments ?? []).map(') && !src.includes('open.bills.map('));
+  }
+}
+
 async function main() {
   offlineFlag();
+  timeline();
   gifts();
   build105();
   calcBilling();

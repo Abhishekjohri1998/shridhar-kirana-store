@@ -6,7 +6,7 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
-  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { DateTimeField } from '../components/DateTimeField';
@@ -319,7 +319,9 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   const slipFigures = (p: Payment): string => {
     const after = slipOf(p).balance;
     if (after == null) return '';
-    return t('pay.oldThenNew', { before: money(Math.round((after + p.amount) * 100) / 100), after: money(after) });
+    // Below zero is money held for them: said as an advance, as the printed slip says it.
+    const say = (n: number) => (n < 0 ? t('pay.advanceAmt', { amount: money(-n) }) : money(n));
+    return t('pay.oldThenNew', { before: say(Math.round((after + p.amount) * 100) / 100), after: say(after) });
   };
   const slipDo = async (job: () => Promise<void>, failed: string, done?: string) => {
     setSlip((s) => (s ? { ...s, done: null, error: null } : s));
@@ -709,11 +711,17 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             <Button label={'▦ ' + t('cs.qr')} tone="plain" onPress={() => setCard({ done: null, error: null })} />
             <View style={{ height: 6 }} />
 
-            {/* Money received with no bill, newest first, each with its time and remarks. */}
-            {(open.payments ?? []).map((p) => (
+            {/* Bills and payments in one list, newest first by date (build 109). */}
+            {open.bills.length === 0 && (open.payments ?? []).length === 0 ? (
+              <Text style={styles.empty}>{t('cs.noBills')}</Text>
+            ) : null}
+            {customerTimeline(open.bills, open.payments ?? []).map((e) => {
+              if (e.kind === 'payment') {
+                const p = e.payment;
+                return (
               /* A payment opens its slip (print, share, cancel); an old balance asks to remove it. */
               <Pressable
-                key={p.id}
+                key={'p' + p.id}
                 style={styles.row}
                 onPress={() => (p.kind === 'oldBalance' || p.cancelled
                   ? askCancelPayment(p)
@@ -733,15 +741,13 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                   </Text>
                 </View>
               </Pressable>
-            ))}
-
-            {open.bills.length === 0 ? (
-              <Text style={styles.empty}>{t('cs.noBills')}</Text>
-            ) : (
-              open.bills.map((b) => (
+                );
+              }
+              const b = e.bill;
+              return (
                 /* Tappable now: the bill is already here in full, so looking at what was printed
                    -- or cancelling it -- needs no trip to the server. */
-                <Pressable key={b.no} style={styles.row} onPress={() => setBill(b)}>
+                <Pressable key={'b' + b.no} style={styles.row} onPress={() => setBill(b)}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: C.ink }}>{t('hist.billNo', { no: b.no })}</Text>
                     <Text style={styles.small}>
@@ -756,8 +762,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                     ) : null}
                   </View>
                 </Pressable>
-              ))
-            )}
+              );
+            })}
           </View>
         ) : null}
       </Dialog>

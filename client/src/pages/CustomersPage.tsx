@@ -25,7 +25,7 @@ import {
   type Payment,
   whatsappNumber, oldBalanceOf,
   paymentAsText, pickLang, type PaymentSlip,
-  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
@@ -200,7 +200,9 @@ export function CustomersPage() {
   const slipFigures = (p: Payment): string => {
     const after = slipOf(p).balance;
     if (after == null) return '';
-    return t('pay.oldThenNew', { before: money(Math.round((after + p.amount) * 100) / 100), after: money(after) });
+    // Below zero is money held for them: said as an advance, as the printed slip says it.
+    const say = (n: number) => (n < 0 ? t('pay.advanceAmt', { amount: money(-n) }) : money(n));
+    return t('pay.oldThenNew', { before: say(Math.round((after + p.amount) * 100) / 100), after: say(after) });
   };
   const slipDo = async (job: () => Promise<void>, failed: string, done?: string) => {
     setSlip((s) => (s ? { ...s, done: null, error: null } : s));
@@ -807,11 +809,17 @@ export function CustomersPage() {
             </div>
           ) : null}
 
-          {(open.payments ?? []).length > 0 ? (
-            <div className="list" style={{ marginBottom: 12 }}>
-              {(open.payments ?? []).map((p) => (
+          {/* Bills and payments in one list, newest first by date (build 109). */}
+          {open.bills.length === 0 && (open.payments ?? []).length === 0 ? (
+            <p className="muted small">{t('cs.noBills')}</p>
+          ) : (
+            <div className="list">
+              {customerTimeline(open.bills, open.payments ?? []).map((e) => {
+                if (e.kind === 'payment') {
+                  const p = e.payment;
+                  return (
                 /* A payment opens its slip (print, share, cancel); an old balance asks to remove it. */
-                <button key={p.id} className="list-row"
+                <button key={'p' + p.id} className="list-row"
                   onClick={() => (p.kind === 'oldBalance' || p.cancelled
                     ? void cancelPayment(p)
                     : setSlip({ payment: p, saved: false, done: null, error: null }))}
@@ -826,18 +834,13 @@ export function CustomersPage() {
                     {money(Math.abs(p.amount))}
                   </span>
                 </button>
-              ))}
-            </div>
-          ) : null}
-
-          {open.bills.length === 0 ? (
-            <p className="muted small">{t('cs.noBills')}</p>
-          ) : (
-            <div className="list">
-              {open.bills.map((b) => (
+                  );
+                }
+                const b = e.bill;
+                return (
                 /* Tappable now: the bill is already here in full, so looking at what was printed
                    -- or cancelling it -- needs no trip to the server. */
-                <button key={b.no} className="list-row" onClick={() => setBill(b)}>
+                <button key={'b' + b.no} className="list-row" onClick={() => setBill(b)}>
                   <span className="grow">
                     <span style={{ display: 'block' }}>{t('hist.billNo', { no: b.no })}</span>
                     <span className="muted small">
@@ -854,7 +857,8 @@ export function CustomersPage() {
                     ) : null}
                   </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </Dialog>

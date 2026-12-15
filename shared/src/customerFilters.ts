@@ -81,6 +81,29 @@ export function giftOf(c: { gifts?: { year: number; at: string; note?: string }[
   return (c.gifts ?? []).find((g) => g.year === year) ?? null;
 }
 
+/** One line of a customer's history: a bill or a payment (build 109). */
+export type TimelineEntry<B, P> =
+  | { kind: 'bill'; at: string; bill: B }
+  | { kind: 'payment'; at: string; payment: P };
+
+/**
+ * A customer's bills and payments as one list, newest first by date (build 109). They used to be
+ * two lists, payments above bills, so a payment from the 13th sat above a bill from the 15th.
+ */
+export function customerTimeline<B extends { at: string }, P extends { at: string }>(
+  bills: readonly B[], payments: readonly P[],
+): TimelineEntry<B, P>[] {
+  const out: TimelineEntry<B, P>[] = [
+    ...bills.map((bill) => ({ kind: 'bill' as const, at: bill.at, bill })),
+    ...payments.map((payment) => ({ kind: 'payment' as const, at: payment.at, payment })),
+  ];
+  const t = (iso: string) => {
+    const n = Date.parse(iso);
+    return Number.isFinite(n) ? n : 0;
+  };
+  return out.sort((a, b) => t(b.at) - t(a.at));
+}
+
 /** Whether one customer belongs under `show`. */
 export function customerShows(
   c: Pick<Customer, 'balance' | 'billCount' | 'lastVisit' | 'since' | 'gifts'>,

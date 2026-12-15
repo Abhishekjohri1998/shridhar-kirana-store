@@ -143,6 +143,10 @@ there. `addCalcLine` updates a line already on the bill by id, `dropCalcLine` ta
 target)`), dated the day picked, so the total afterwards is exactly what was typed. Builds 105-107
 used the balance on the day picked, which left out entries dated later (500 became 790).
 
+**Build 109:** a customer's profile lists bills and payments as one list, newest first by date
+(`customerTimeline` in `customerFilters.ts`), not payments above bills. The slip's on-screen line
+says a negative balance as an advance (`pay.advanceAmt`).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a
