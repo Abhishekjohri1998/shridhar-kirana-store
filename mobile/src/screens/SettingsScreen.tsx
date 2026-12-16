@@ -27,7 +27,7 @@ import { ApiError, api, type StockEraseMode } from '../lib/api';
 import { STOCK_SETTINGS_PAGES, openStockAt } from '../lib/stockNav';
 import { useShop } from '../lib/useShop';
 import { hasWebPenSwitch, readPenStrip, readWebPen, setPenStrip, setWebPen } from '../lib/webPen';
-import type { PairedPrinter } from '../print/bluetooth';
+import { LET_GO_MODES, type LetGoMode, type PairedPrinter } from '../print/bluetooth';
 import { C } from '../theme';
 
 /** The four lines off the shop's own paper slip, so a test print checks the whole chain against a
@@ -73,6 +73,12 @@ export function SettingsScreen() {
   const shop = useShop();
   const printer = usePrint();
   const t = shop.t;
+  /** Build 110: the words for each way of letting the printer go. */
+  const letGoWords: Record<LetGoMode, { label: string; hint: string }> = {
+    leave: { label: t('set.letGoLeave'), hint: t('set.letGoLeaveHint') },
+    minute: { label: t('set.letGoMinute'), hint: t('set.letGoMinuteHint') },
+    now: { label: t('set.letGoNow'), hint: t('set.letGoNowHint') },
+  };
   const [shopName, setShopName] = useState(shop.settings.shopName);
   const [footer, setFooter] = useState(shop.settings.footer);
   const [gstin, setGstin] = useState(shop.settings.gstin ?? '');
@@ -635,6 +641,20 @@ export function SettingsScreen() {
           />
         </View>
         <Text style={styles.hint}>{t('set.testPrintNote')}</Text>
+
+        {/* Build 110: when this tablet lets the printer go, so another app can print on it. */}
+        <View style={{ height: 10 }} />
+        <Text style={styles.label}>{t('set.letGo')}</Text>
+        <Choice<LetGoMode>
+          options={LET_GO_MODES.map((mode) => ({ key: mode, label: letGoWords[mode].label }))}
+          value={printer.letGo}
+          onChange={printer.setLetGo}
+        />
+        {LET_GO_MODES.map((mode) => (
+          <Text key={mode} style={[styles.hint, mode === printer.letGo && styles.hintOn]}>
+            {letGoWords[mode].label + ': ' + letGoWords[mode].hint}
+          </Text>
+        ))}
       </Card>
 
       <Card style={styles.card}>
@@ -923,6 +943,8 @@ const styles = StyleSheet.create({
   dangerCard: { marginBottom: 12, borderWidth: 1, borderColor: C.dangerEdge },
   label: { fontSize: 12, color: C.soft, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.6 },
   hint: { fontSize: 12, color: C.soft, lineHeight: 18, marginTop: 4 },
+  /** The hint of the choice picked (build 110). */
+  hintOn: { color: C.ink },
   probe: { fontSize: 11, color: C.faint, lineHeight: 16, fontVariant: ['tabular-nums'] },
   warn: { fontSize: 12, color: C.danger, lineHeight: 18, marginTop: 4 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },

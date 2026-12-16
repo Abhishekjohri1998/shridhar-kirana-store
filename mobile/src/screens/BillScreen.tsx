@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
@@ -284,12 +284,14 @@ export function BillScreen() {
      Up and Down keep the highlighted one in view. */
   const stockListRef = useRef<ScrollView>(null);
   const stockItemY = useRef<number[]>([]);
+  /** Where the category header above an item sits (build 110), by the item's index, so it shows too. */
+  const stockHeadY = useRef<number[]>([]);
   const stockListMax = Math.max(200, Math.round(height * 0.36));
   useEffect(() => {
-    const y = stockItemY.current[stock.highlight];
+    const y = stockHeadY.current[stock.highlight] ?? stockItemY.current[stock.highlight];
     if (stock.highlight >= 0 && y != null) stockListRef.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
   }, [stock.highlight]);
-  useEffect(() => { stockItemY.current = []; }, [stock.items]);
+  useEffect(() => { stockItemY.current = []; stockHeadY.current = []; }, [stock.items]);
   const stockRef = useRef(stock);
   stockRef.current = stock;
   useEffect(() => { setSuggestOpen(stockOpen != null); }, [stockOpen]);
@@ -793,6 +795,13 @@ export function BillScreen() {
   const padOffset = useCallback(() => offset.current, []);
   const padMax = useCallback(() => Math.max(0, contentH.current - viewport), [viewport]);
   const hasSomething = written.length > 0;
+  /*
+   * Build 110: the printer is connected quietly while the bill is written -- at its first line, and
+   * when its details (Print) open -- so Print seldom waits on a connection. A failed try says nothing.
+   */
+  const warmPrinterUp = printer.warmUp;
+  useEffect(() => { if (hasSomething) warmPrinterUp('line'); }, [hasSomething, warmPrinterUp]);
+  useEffect(() => { if (view === 'details') warmPrinterUp('details'); }, [view, warmPrinterUp]);
   /** Every line that has anything on it is ticked, so the button offers to undo rather than redo. */
   const allGiven = written.length > 0 && written.every((l) => l.given === true);
 
@@ -1579,8 +1588,19 @@ export function BillScreen() {
                         accessibilityLabel={t('stock.matches')}
                       >
                         {stock.items.map((item, at) => (
+                          <Fragment key={item.id}>
+                          {/* Its category's name above the first of each group (build 110): not an
+                              item, so it is never highlighted and takes no index. */}
+                          {stock.heads[at] != null ? (
+                            <Text
+                              style={styles.stockHead}
+                              numberOfLines={1}
+                              onLayout={(e) => { stockHeadY.current[at] = e.nativeEvent.layout.y; }}
+                            >
+                              {stock.heads[at] || t('stock.otherGroup')}
+                            </Text>
+                          ) : null}
                           <View
-                            key={item.id}
                             style={[styles.stockItem, at === stock.highlight && styles.stockItemOn]}
                             onLayout={(e) => { stockItemY.current[at] = e.nativeEvent.layout.y; }}
                           >
@@ -1622,6 +1642,7 @@ export function BillScreen() {
                             </View>
 
                           </View>
+                          </Fragment>
                         ))}
                       </ScrollView>
                     ) : null}
@@ -2178,6 +2199,11 @@ const styles = StyleSheet.create({
     borderRadius: R.md, ...shadow(2),
   },
   stockItem: { paddingHorizontal: 10, paddingVertical: 7, borderBottomWidth: 1, borderColor: C.line },
+  /** A category's name above its items in the suggestions (build 110), as the Customers list heads a town. */
+  stockHead: {
+    fontSize: 12, fontWeight: '800', letterSpacing: 0.8, color: C.soft, textTransform: 'uppercase',
+    paddingHorizontal: 10, paddingTop: 8, paddingBottom: 4, backgroundColor: C.well, borderBottomWidth: 1, borderColor: C.line,
+  },
   /* The suggestion the keyboard's arrows are on: the same wash as a ticked line. */
   stockItemOn: { backgroundColor: C.accentWash },
   stockName: { fontSize: 15, color: C.ink, marginBottom: 5 },

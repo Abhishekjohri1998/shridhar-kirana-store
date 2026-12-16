@@ -211,6 +211,12 @@ export type Repo = {
   cancelPayment(id: string): Promise<Payment | null>;
   /** Newest first, by when the money was received. */
   listPayments(limit: number, customerId?: string): Promise<Payment[]>;
+  /**
+   * Build 110: each customer's old balances (payments of kind 'oldBalance', not cancelled) added up
+   * as what they owed, i.e. minus the amounts, by customer id. Every payment counts, however many;
+   * customers with none are left out. Only `customerId`'s when given.
+   */
+  oldBalances(customerId?: string): Promise<Record<string, number>>;
 
   /** Newest first; a customer's own when `customerId` is given. */
   listQuotations(limit: number, customerId?: string): Promise<Quotation[]>;

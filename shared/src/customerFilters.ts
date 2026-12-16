@@ -139,7 +139,8 @@ export function filterCustomers<T extends Customer>(list: readonly T[], view: Cu
     switch (view.sort) {
       case 'balance': return c.balance;
       case 'lastVisit': return time(c.lastVisit);
-      case 'billed': return c.totalBilled;
+      // The total the list shows (build 110): bills plus any old balance.
+      case 'billed': return customerTotal(c);
       case 'bills': return c.billCount;
       default: return 0;
     }
@@ -187,4 +188,44 @@ export function oldBalanceOf(payments: { amount: number; kind?: string; cancelle
   let sum = 0;
   for (const p of payments ?? []) if (p.kind === 'oldBalance' && !p.cancelled) sum += -p.amount;
   return Math.round(sum * 100) / 100;
+}
+
+/** A customer's figures as the profile and the list show them (build 110). */
+export type CustomerTotals = {
+  /** Total transaction: everything billed plus the old balances they came in with. */
+  total: number;
+  /** Money actually received (an old balance is kept as a payment of minus that much). */
+  paid: number;
+  /** What they owe now: total - paid. */
+  balance: number;
+  /** The old balances, net of any cancelled. */
+  old: number;
+};
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Total transaction, paid and balance, so that Total - Paid is always the Balance (build 110).
+ * The total used to be the bills alone while Paid had the old balance added back, so a customer
+ * with bills of 3,712 and an old balance of 10,647 read "Total 3,712, Paid 7,871, Balance 6,488".
+ *
+ * The old balance is the server's (`customer.oldBalance`, from every payment of theirs) when the
+ * customer came with it, else worked out from `payments`.
+ */
+export function customerTotals(
+  c: Pick<Customer, 'totalBilled' | 'totalPaid' | 'balance' | 'oldBalance'>,
+  payments?: { amount: number; kind?: string; cancelled?: boolean }[],
+): CustomerTotals {
+  const old = typeof c.oldBalance === 'number' && Number.isFinite(c.oldBalance) ? cents(c.oldBalance) : oldBalanceOf(payments);
+  return {
+    total: cents(c.totalBilled + old),
+    paid: cents(c.totalPaid + old),
+    balance: c.balance,
+    old,
+  };
+}
+
+/** The total transaction alone, for the list and the bill's customer chip. */
+export function customerTotal(c: Pick<Customer, 'totalBilled' | 'oldBalance'>): number {
+  return cents(c.totalBilled + (typeof c.oldBalance === 'number' && Number.isFinite(c.oldBalance) ? c.oldBalance : 0));
 }

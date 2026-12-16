@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { checkCustomer, customerName, customerPhones, money, type Customer } from '@shridhar/shared';
+import { checkCustomer, customerName, customerPhones, customerTotal, money, type Customer } from '@shridhar/shared';
 import { customerFocusPlan, type CustomerField } from '@shridhar/shared';
 import { Button, ErrorText } from './ui';
 import { api } from '../lib/api';
@@ -44,6 +44,25 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
   const query = name.trim() || phone.trim();
 
   /*
+   * Build 110: whoever gets attached -- a scanned QR card, a suggestion, Add, a bill made from their
+   * profile -- the bar shows their chip. It used to keep showing the empty boxes when the customer
+   * came by a scan after Change or F2 had opened them (`open` stayed true), though the bill had
+   * them. Compared by the object, so scanning the same customer again closes the boxes too.
+   */
+  const seenCustomer = useRef(shop.customer);
+  useEffect(() => {
+    if (shop.customer === seenCustomer.current) return;
+    seenCustomer.current = shop.customer;
+    if (!shop.customer) return;
+    seq.current += 1; // a search still on its way is for the boxes that are closing
+    setMatches([]);
+    setSearching(false);
+    setError(null);
+    setPendingFocus(null);
+    setOpen(false);
+  }, [shop.customer]);
+
+  /*
    * F2 / Shift+F2 / F3. With the boxes folded away (or an attached customer's chip
    * showing) there is nothing to focus yet, so the section opens and the wish waits for it.
    * An attached customer stays attached: the boxes open to look a different one up, exactly
@@ -67,7 +86,8 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
   });
 
   useEffect(() => {
-    if (shop.customer || query.length < 1) {
+    // An attached customer's open boxes (F2) look up a different one, so they search too.
+    if ((shop.customer && !open) || query.length < 1) {
       setMatches([]);
       return;
     }
@@ -86,7 +106,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [query, shop.customer]);
+  }, [query, shop.customer, open]);
 
   const attach = (customer: Customer) => {
     shop.setCustomer(customer);
@@ -116,22 +136,26 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
     const c = shop.editing && shop.editing.customerId === shop.customer.id
       ? { ...shop.customer, balance: shop.editing.previousBalance }
       : shop.customer;
+    // In the language picked in Settings, else the other one, else their number (build 110).
+    const named = customerName(c, shop.lang);
     return (
       <View style={styles.chip}>
         {/* One line, because this strip is pinned above the totals now and every millimetre it
             takes is a millimetre off the writing area. Who they are on the left, what they owe
             on the right -- and the bill-count sentence only when there is no balance to say
             instead, since that is the number the shopkeeper is actually looking for. */}
-        <Text style={styles.chipName} numberOfLines={1}>
-          {customerName(c, shop.lang) || t('cust.unnamed')}
-          {c.phone ? <Text style={styles.small}> · {customerPhones(c).join(', ')}</Text> : null}
+        {/* The name is what the row is for (build 110): it takes the room, and a long one is cut
+            short with an ellipsis rather than squeezed out by the button. */}
+        <Text style={styles.chipName} numberOfLines={1} ellipsizeMode="tail">
+          {named || c.phone || t('cust.unnamed')}
+          {named && c.phone ? <Text style={styles.small}> · {customerPhones(c).join(', ')}</Text> : null}
         </Text>
         <Text style={styles.chipFigure} numberOfLines={1}>
           {c.balance !== 0
             ? t('cust.balanceOf', { amount: money(c.balance) })
             : c.billCount === 0
               ? t('cust.firstBill')
-              : t('cust.totalOf', { amount: money(c.totalBilled) })}
+              : t('cust.totalOf', { amount: money(customerTotal(c)) })}
         </Text>
         <Button
           label={t('cust.change')}
@@ -141,7 +165,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
             shop.setCustomerDraft({ name: '', nameKn: '', phone: '' });
             setOpen(true);
           }}
-          style={styles.slim}
+          style={styles.chipButton}
         />
       </View>
     );
@@ -165,7 +189,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
                 <Text style={styles.small}>
                   {m.balance !== 0
                     ? t('cust.balanceOf', { amount: money(m.balance) })
-                    : t('cust.totalOf', { amount: money(m.totalBilled) })}
+                    : t('cust.totalOf', { amount: money(customerTotal(m)) })}
                 </Text>
               </Pressable>
             ))}
@@ -210,6 +234,15 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
             style={wide ? styles.slimInline : styles.slim}
           />
         ) : null}
+        {/* Opened by F2 with someone attached: back to them without picking anyone else. */}
+        {shop.customer ? (
+          <Button
+            label={t('cust.keep', { name: customerName(shop.customer, shop.lang) || shop.customer.phone || t('cust.unnamed') })}
+            tone="plain"
+            onPress={() => setOpen(false)}
+            style={wide ? styles.slimInline : styles.slim}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -222,8 +255,11 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: C.line, borderRadius: 10,
     paddingHorizontal: 10, paddingVertical: 8, marginBottom: 10,
   },
-  chipName: { flex: 1, fontSize: 15, fontWeight: '700', color: C.ink },
-  chipFigure: { fontSize: 13, fontWeight: '700', color: C.accentDeep },
+  chipName: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700', color: C.ink },
+  chipFigure: { flexShrink: 0, fontSize: 13, fontWeight: '700', color: C.accentDeep },
+  /* Change, at the right end: its own size, never a whole row's (slim's flexBasis 100% squeezed
+     the name out of the chip, build 110). */
+  chipButton: { flexShrink: 0 },
   small: { fontSize: 12, color: C.soft, fontWeight: '400' },
   /* The two fields share a row; the button wraps onto the next one. Inline, its label refuses
      to shrink and squeezes the inputs down to a thumb's width. */

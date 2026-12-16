@@ -286,6 +286,12 @@ export type Customer = {
   lastVisit: string | null;
   /** The Diwali gifts they were given, one per year (build 106). Absent until the first. */
   gifts?: CustomerGift[];
+  /**
+   * Build 110: the old balances entered for them (Payment.kind 'oldBalance'), added up, less any
+   * cancelled. Not stored: GET /customers, /customers/search and /customers/:id work it out, so
+   * the list can say the same total as the profile. Absent from other answers.
+   */
+  oldBalance?: number;
 };
 
 /** A Diwali gift given to a customer: the year it was for, when it was marked, and what it was. */
@@ -466,6 +472,8 @@ export type StockItem = {
    * "HG box" finds HG with matchedUnit 'box'. Stock sets it; billing picks that unit first.
    */
   matchedUnit?: string;
+  /** The item's group in stock (build 110), as stock names it; the suggestions are grouped by it. */
+  category?: string;
 };
 
 export type StockQuote = {

@@ -3,6 +3,7 @@ import {
   checkCustomer,
   customerName,
   customerPhones,
+  customerTotal,
   money,
   searchKey,
   type Customer,
@@ -51,6 +52,26 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
   const query = name.trim() || phone.trim();
 
   /*
+   * Build 110: whoever gets attached -- a scanned QR card, a suggestion, Add, a bill made from their
+   * profile -- the bar shows their chip. It used to keep showing the empty boxes when the customer
+   * came by a scan after Change or F2 had opened them (`open` stayed true), though the bill had
+   * them. Compared by the object, so scanning the same customer again closes the boxes too.
+   */
+  const seenCustomer = useRef(shop.customer);
+  useEffect(() => {
+    if (shop.customer === seenCustomer.current) return;
+    seenCustomer.current = shop.customer;
+    if (!shop.customer) return;
+    seq.current += 1; // a search still on its way is for the boxes that are closing
+    setMatches([]);
+    setSearching(false);
+    setError(null);
+    setPendingFocus(null);
+    setOpen(false);
+    setExpanded(false);
+  }, [shop.customer]);
+
+  /*
    * F2 / Shift+F2 / F3. With the boxes folded away (or an attached customer's chip
    * showing) there is nothing to focus yet, so the section opens and the wish waits for it.
    * An attached customer stays attached: the boxes open to look a different one up, exactly
@@ -74,7 +95,8 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
   });
 
   useEffect(() => {
-    if (shop.customer || query.length < 1) {
+    // An attached customer's open boxes (F2) look up a different one, so they search too.
+    if ((shop.customer && !open) || query.length < 1) {
       setMatches([]);
       return;
     }
@@ -93,7 +115,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
       }
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [query, shop.customer]);
+  }, [query, shop.customer, open]);
 
   const attach = (customer: Customer) => {
     shop.setCustomer(customer);
@@ -134,9 +156,10 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
     return (
       <div className="customer-bar">
         <div className="customer-chip">
+          {/* In the language picked in Settings, else the other one, else their number (build 110). */}
           <span className="grow ellipsis">
-            <strong>{customerName(c, shop.lang) || t('cust.unnamed')}</strong>
-            {c.phone ? <span className="muted small"> · {customerPhones(c).join(', ')}</span> : null}
+            <strong>{customerName(c, shop.lang) || c.phone || t('cust.unnamed')}</strong>
+            {customerName(c, shop.lang) && c.phone ? <span className="muted small"> · {customerPhones(c).join(', ')}</span> : null}
           </span>
           {/* The balance if there is one, because that is the figure the shopkeeper is looking
               for; the bill count only when there is nothing more pressing to say. */}
@@ -145,7 +168,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
               ? t('cust.balanceOf', { amount: money(c.balance) })
               : c.billCount === 0
                 ? t('cust.firstBill')
-                : t('cust.totalOf', { amount: money(c.totalBilled) })}
+                : t('cust.totalOf', { amount: money(customerTotal(c)) })}
           </span>
           <button className="btn plain slim" onClick={detach}>{t('cust.change')}</button>
         </div>
@@ -242,7 +265,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
                   <span className="muted small">
                     {m.balance !== 0
                       ? t('cust.balanceOf', { amount: money(m.balance) })
-                      : t('cust.totalOf', { amount: money(m.totalBilled) })}
+                      : t('cust.totalOf', { amount: money(customerTotal(m)) })}
                   </span>
                 </button>
               </li>

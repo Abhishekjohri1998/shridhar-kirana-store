@@ -133,3 +133,43 @@ function qtyOf(num: string): number | undefined {
   const n = Number(num.replace(',', '.'));
   return n > 0 && n < 100000 ? n : undefined;
 }
+
+/** A suggestion's category as stock named it, tidied; '' when it has none. */
+export function categoryOf(item: { category?: unknown }): string {
+  return typeof item.category === 'string' ? item.category.replace(/\s+/g, ' ').trim() : '';
+}
+
+/**
+ * The suggestions grouped by category (build 110). Stock sends them best name match first, then what
+ * sells most, then the items of a matching group; each category goes where its best-ranked item
+ * was, its items keep stock's order, and items with no category come last. A new array, unless no
+ * item has a category: then the list as it came. Categories are told apart ignoring case.
+ */
+export function groupByCategory<T extends { category?: unknown }>(items: readonly T[]): T[] {
+  if (!items.some((x) => categoryOf(x))) return items as T[];
+  const groups = new Map<string, T[]>();
+  const none: T[] = [];
+  for (const item of items) {
+    const key = categoryOf(item).toLocaleLowerCase();
+    if (!key) { none.push(item); continue; }
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...[...groups.values()].flat(), ...none];
+}
+
+/**
+ * The header shown above each suggestion, for a list already grouped: the category's name above
+ * the first item of each category, '' above the first item with none (the "Other" group, named by
+ * the caller in its language), null elsewhere. All null when no item has a category, so a list
+ * without them shows no headers at all.
+ */
+export function categoryHeads(items: readonly { category?: unknown }[]): (string | null)[] {
+  if (!items.some((x) => categoryOf(x))) return items.map(() => null);
+  return items.map((item, i) => {
+    const name = categoryOf(item);
+    if (i > 0 && categoryOf(items[i - 1]!).toLocaleLowerCase() === name.toLocaleLowerCase()) return null;
+    return name;
+  });
+}

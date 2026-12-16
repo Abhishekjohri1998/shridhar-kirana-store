@@ -147,6 +147,20 @@ used the balance on the day picked, which left out entries dated later (500 beca
 (`customerTimeline` in `customerFilters.ts`), not payments above bills. The slip's on-screen line
 says a negative balance as an advance (`pay.advanceAmt`).
 
+**Build 110:**
+- **Customer chip:** `CustomerBar` (both apps) closes its boxes whenever `shop.customer` becomes a
+  different object, so a QR scan after Change/F2 shows the chip. Change has its own compact style
+  (`chipButton`), so the name keeps the room.
+- **Total transaction** = bills + old balance (`customerTotals`/`customerTotal` in
+  `customerFilters.ts`), so Total - Paid = Balance. `GET /customers`, `/customers/search` and
+  `/customers/:id` add `oldBalance` (`Repo.oldBalances`, every payment); stores never emit a stored one.
+- **Printer let-go mode** per device (`LET_GO_KEY`, Settings -> printer): `leave` (default: held
+  while in front, let go on background or after 5 min with no slip), `minute`, `now` (old 3 s).
+  Quiet warm-ups (`warmPrinter`, `usePrint.warmUp`) at the first line, the details view and back to
+  front; one connect in flight per printer (`connectShared`).
+- **Suggestions by category:** `groupByCategory`/`categoryHeads` in `shared/src/stock.ts`, applied in
+  both `useStockSuggest.ts` copies; headers are rows, not items (no index, no highlight).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

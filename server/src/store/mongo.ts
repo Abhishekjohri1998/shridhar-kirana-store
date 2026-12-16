@@ -314,7 +314,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
   };
 
   const toCustomer = (doc: CustomerDoc): Customer => {
-    const c = strip(doc);
+    // Never a stored oldBalance (build 110): it is worked out per answer. See the file store's copy.
+    const { oldBalance: _stale, ...c } = strip(doc) as CustomerDoc & { oldBalance?: unknown };
     return {
       ...c,
       phones: c.phones && c.phones.length ? c.phones : c.phone ? [c.phone] : [],
@@ -1022,6 +1023,17 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
     async listPayments(limit, customerId) {
       const docs = await Payments.find(customerId ? { customerId } : {}).sort({ at: -1 }).limit(limit).lean();
       return docs.map((d) => strip(d as unknown as Payment));
+    },
+
+    async oldBalances(customerId) {
+      // One pass in the database, every payment counted: no limit, unlike listPayments.
+      const rows = await Payments.aggregate<{ _id: string; sum: number }>([
+        { $match: { kind: 'oldBalance', cancelled: { $ne: true }, ...(customerId ? { customerId } : {}) } },
+        { $group: { _id: '$customerId', sum: { $sum: '$amount' } } },
+      ]);
+      const out: Record<string, number> = {};
+      for (const r of rows) if (r._id != null) out[String(r._id)] = round2(-Number(r.sum) || 0);
+      return out;
     },
 
     async inactiveCustomers(days) {

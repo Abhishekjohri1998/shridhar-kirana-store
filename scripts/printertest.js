@@ -217,6 +217,11 @@ function fakeReactNative(state) {
         BLUETOOTH_SCAN: 'android.permission.BLUETOOTH_SCAN',
       },
       RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' },
+      // Asked without a dialog (build 110's quiet warm-up).
+      async check(p) {
+        state.permissionsChecked = (state.permissionsChecked ?? 0) + 1;
+        return !(state.denyPermissions || state.permissionsNotHeld);
+      },
       async requestMultiple(list) {
         state.permissionsAsked = list.slice();
         const out = {};
@@ -1111,6 +1116,9 @@ async function sharingChecks() {
   const ADDR = '66:22:CC:11:AA:03';
   rnState.native = null;
   bt.setPrintSleepForTests(async () => {});
+  // The old way, kept as the 'now' mode (build 110).
+  bt.resetPrinterForTests();
+  bt.setPrinterLetGo('now');
   bt.setPrinterReleaseForTests(30);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   {
@@ -1170,11 +1178,199 @@ async function sharingChecks() {
   bt.setPrinterReleaseForTests(3000);
 }
 
+/* ------------------------------------------------------------------
+ * Build 110: when the printer is let go is this device's choice, and it is
+ * connected quietly ahead of Print.
+ * ------------------------------------------------------------------ */
+async function letGoChecks() {
+  console.log('\nWhen the printer is let go, and warming it up (build 110)');
+  const slip = Uint8Array.from({ length: 900 }, (_, i) => (i * 7) & 0xff);
+  const ADDR = '66:22:CC:11:AA:04';
+  rnState.native = null;
+  rnState.denyPermissions = false;
+  bt.setPrintSleepForTests(async () => {});
+  bt.resetPrinterForTests();
+  // Shortened: 'now' 20 ms after a slip, 'minute' 60, 'leave' 120 idle; a warm-up in 'now' holds 90.
+  bt.setPrinterHoldForTests({ now: 20, minute: 60, leave: 120, warmNow: 90 });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const connects = (p) => p.log.filter((l) => l.startsWith('connectToDevice')).length;
+  const fresh = (opts) => { bt.resetPrinterForTests(); const p = fakePrinter(opts); nativeState.module = p.api; return p; };
+
+  check('the default is to hold the printer while the app is in front', bt.readLetGo(undefined) === 'leave' && bt.readLetGo('junk') === 'leave');
+  check('a stored choice is read back', bt.readLetGo('minute') === 'minute' && bt.readLetGo('now') === 'now');
+  await bt.savePrinterLetGo('minute');
+  check('and kept on the device', (await bt.loadPrinterLetGo()) === 'minute' && store.get(bt.LET_GO_KEY) === 'minute');
+  store.delete(bt.LET_GO_KEY);
+  check('nothing kept reads as the default', (await bt.loadPrinterLetGo()) === 'leave');
+
+  // --- 'leave' ---
+  bt.setPrinterLetGo('leave');
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    await wait(70);
+    check('leave: still connected well after the slip', p.connected && !p.log.includes('disconnect:' + ADDR));
+    await wait(90);
+    check('leave: let go after the idle time with no slip', !p.connected && p.log.includes('disconnect:' + ADDR));
+  }
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    await wait(80);
+    await bt.printBytes(ADDR, slip);
+    await wait(80);
+    check('leave: each slip starts the idle time again', p.connected && connects(p) === 1);
+    await wait(80);
+    check('and it is let go once the bills stop', !p.connected);
+  }
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    await wait(70);
+    await bt.warmPrinter(ADDR);
+    await wait(70);
+    check('leave: a warm-up is not a slip, so it does not hold the printer longer', !p.connected);
+  }
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    bt.releasePrinterNow(ADDR);
+    await wait(5);
+    check('leave: the app going to the background lets it go at once', !p.connected && p.log.includes('disconnect:' + ADDR));
+  }
+  {
+    // The background while a slip is going out: it finishes, then lets go.
+    const p = fresh();
+    const write = p.api.writeToDevice;
+    p.api.writeToDevice = async (...a) => { await wait(2); return write(...a); };
+    const going = bt.printBytes(ADDR, slip);
+    await wait(3);
+    bt.releasePrinterNow(ADDR);
+    check('the background does not cut a slip off', p.connected);
+    await going;
+    check('the whole slip went', Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0);
+    await wait(5);
+    check('and then it is let go', !p.connected && p.log.includes('disconnect:' + ADDR));
+  }
+
+  // --- 'minute' ---
+  bt.setPrinterLetGo('minute');
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    await wait(35);
+    check('minute: still connected before the minute', p.connected);
+    await wait(50);
+    check('minute: let go a minute after the last slip', !p.connected);
+  }
+
+  // --- 'now' ---
+  bt.setPrinterLetGo('now');
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    check('now: connected for the slip', p.connected);
+    await wait(45);
+    check('now: let go right after it', !p.connected && p.log.includes('disconnect:' + ADDR));
+  }
+  {
+    const p = fresh();
+    check('now: a warm-up connects', (await bt.warmPrinter(ADDR)) === true && p.connected);
+    await wait(45);
+    check('and holds until Print is likely pressed, not just the few ms after a slip', p.connected);
+    await wait(70);
+    check('then lets go if nothing printed', !p.connected);
+  }
+  {
+    // Changing the mode with the printer held: the new rule, from now.
+    const p = fresh();
+    bt.setPrinterLetGo('leave');
+    await bt.printBytes(ADDR, slip);
+    bt.setPrinterLetGo('now', ADDR);
+    await wait(45);
+    check('a mode changed while it is held applies at once', !p.connected);
+  }
+
+  // --- warm-ups and prints share one connect ---
+  bt.setPrinterLetGo('leave');
+  {
+    const p = fresh();
+    const connect = p.api.connectToDevice;
+    p.api.connectToDevice = async (...a) => { await wait(25); return connect(...a); };
+    const warm = bt.warmPrinter(ADDR);
+    await wait(2);
+    const print = bt.printBytes(ADDR, slip);
+    await Promise.all([warm, print]);
+    check('a print started during a warm-up waits for it: one connect, not two', connects(p) === 1, p.log.join(' '));
+    check('and the slip goes whole', Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0);
+  }
+  {
+    const p = fresh();
+    const connect = p.api.connectToDevice;
+    p.api.connectToDevice = async (...a) => { await wait(20); return connect(...a); };
+    const both = await Promise.all([bt.warmPrinter(ADDR), bt.warmPrinter(ADDR), bt.connectPrinter(ADDR)]);
+    check('two warm-ups and a tap on the chip at once connect once', connects(p) === 1 && both[0] === true && both[1] === true, p.log.join(' '));
+  }
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    await bt.warmPrinter(ADDR);
+    check('a warm-up with the printer held does nothing', connects(p) === 1);
+  }
+  {
+    const p = fresh({ connectFails: true });
+    let threw = false;
+    let said;
+    try { said = await bt.warmPrinter(ADDR); } catch { threw = true; }
+    check('a warm-up that cannot connect is quiet: no error, just "not connected"', !threw && said === false);
+    check('and a print after it still tries for itself', await bt.printBytes(ADDR, slip).then(() => false, (e) => /another app/.test(String(e && e.message))) && connects(p) >= 2);
+  }
+  {
+    const p = fresh();
+    rnState.permissionsNotHeld = true;
+    const asked = rnState.permissionsAsked;
+    rnState.permissionsAsked = undefined;
+    check('a warm-up never asks for a permission: without it, it does nothing', (await bt.warmPrinter(ADDR)) === false && connects(p) === 0 && rnState.permissionsAsked === undefined);
+    rnState.permissionsNotHeld = false;
+    rnState.permissionsAsked = asked;
+  }
+  {
+    const p = fresh({ bluetoothOff: true });
+    check('nor with Bluetooth off', (await bt.warmPrinter(ADDR)) === false && connects(p) === 0);
+  }
+  {
+    // A held connection another app took over: still reconnected and sent whole from the first band.
+    const p = fresh({ startConnected: true });
+    let dead = true;
+    const write = p.api.writeToDevice;
+    p.api.writeToDevice = async (...a) => { if (dead) throw new Error('Broken pipe'); return write(...a); };
+    const connect = p.api.connectToDevice;
+    p.api.connectToDevice = async (...a) => { dead = false; return connect(...a); };
+    await bt.printBytes(ADDR, slip);
+    check('taken over meanwhile: connects afresh and sends it from the start', Buffer.compare(Buffer.from(p.received()), Buffer.from(slip)) === 0 && connects(p) === 1);
+  }
+  {
+    const p = fresh();
+    await bt.printBytes(ADDR, slip);
+    check('the status says connected while it is held', (await bt.printerStatus(ADDR)) === 'connected');
+    bt.releasePrinterNow(ADDR);
+    await wait(5);
+    check('and disconnected once it is let go', (await bt.printerStatus(ADDR)) === 'disconnected');
+  }
+
+  bt.resetPrinterForTests();
+  bt.setPrinterHoldForTests({ now: 3000, minute: 60000, leave: 300000, warmNow: 60000 });
+  bt.setPrinterLetGo('leave');
+}
+
 transportChecks()
   .then(() => ownThreadChecks())
   .then(() => sharingChecks())
+  .then(() => letGoChecks())
   .then(() => labelChecks())
   .then(() => {
+    // No release timer left behind to keep the process waiting minutes for it.
+    bt.resetPrinterForTests();
     Module._load = realLoad;
     fs.rmSync(BUILD, { recursive: true, force: true });
     console.log('');

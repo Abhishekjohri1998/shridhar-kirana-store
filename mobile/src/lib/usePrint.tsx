@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
   billPdfName, billPdfPages, buildBarcodeLabel, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
-  printSpeedOf, whatsappNumber,
+  lineHasSomething, printSpeedOf, whatsappNumber,
   type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
 import { api } from './api';
@@ -13,9 +14,19 @@ import { RasterBridge, type RasterHandle } from '../print/RasterBridge';
 import { rasterToEscPos } from '../print/escpos';
 import { type BarcodeLabel } from '../print/labels';
 import {
-  PrinterError, connectPrinter, isPrintingAvailable, listPairedPrinters, loadSavedPrinter, printBytes, printerStatus,
-  saveSelectedPrinter, type PairedPrinter,
+  PrinterError, connectPrinter, isPrintingAvailable, listPairedPrinters, loadPrinterLetGo, loadSavedPrinter, printBytes, printerStatus,
+  releasePrinterNow, savePrinterLetGo, saveSelectedPrinter, setPrinterLetGo, warmPrinter, type LetGoMode, type PairedPrinter,
 } from '../print/bluetooth';
+
+/** Why a quiet connect is asked for (build 110); which ones count depends on the let-go mode. */
+export type WarmReason = 'line' | 'details' | 'front';
+
+/** Whether a warm-up for `reason` is wanted in `mode`. */
+export function warmWanted(mode: LetGoMode, reason: WarmReason): boolean {
+  if (reason === 'details') return true;
+  if (reason === 'line') return mode !== 'now';
+  return mode === 'leave';
+}
 
 /**
  * What the Bill screen's printer chip says. 'ready' (build 99): it printed (or connected) here
@@ -55,6 +66,14 @@ type PrintApi = {
   connectNow: () => Promise<void>;
   /** Barcode labels from the Stock tab, on the receipt printer. */
   printLabels: (labels: BarcodeLabel[], copies: number, heightMm?: number) => Promise<void>;
+  /** When the printer is let go for other apps, on this device (build 110). */
+  letGo: LetGoMode;
+  setLetGo: (mode: LetGoMode) => void;
+  /**
+   * A quiet connect ahead of Print (build 110): the bill's first line, its details opening, the app
+   * back in front with a bill on it. Never says an error; the chip shows how it went.
+   */
+  warmUp: (reason: WarmReason) => void;
 };
 
 /** Who a QR card is for. */
@@ -120,6 +139,64 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       alive = false;
     };
   }, []);
+
+  /*
+   * Build 110: when the printer is let go for other apps, a choice kept on this device. Held while
+   * the app is in front (by default), it is let go the moment the app goes to the background, and
+   * connected again quietly when the app comes back with a bill on it.
+   */
+  const [letGo, setLetGoState] = useState<LetGoMode>('leave');
+  const letGoRef = useRef<LetGoMode>('leave');
+  const printerRef = useRef<PairedPrinter | null>(null);
+  printerRef.current = printer;
+  const billOn = useRef(false);
+  billOn.current = shop.cart.some(lineHasSomething);
+  useEffect(() => {
+    let alive = true;
+    void loadPrinterLetGo().then((mode) => {
+      if (!alive) return;
+      letGoRef.current = mode;
+      setLetGoState(mode);
+      setPrinterLetGo(mode, printerRef.current?.address);
+    });
+    return () => { alive = false; };
+  }, []);
+  const setLetGo = useCallback((mode: LetGoMode) => {
+    letGoRef.current = mode;
+    setLetGoState(mode);
+    setPrinterLetGo(mode, printerRef.current?.address);
+    void savePrinterLetGo(mode);
+  }, []);
+
+  const warmUp = useCallback((reason: WarmReason) => {
+    const p = printerRef.current;
+    if (!p || !isPrintingAvailable() || !warmWanted(letGoRef.current, reason)) return;
+    void (async () => {
+      // Quiet: a failed warm-up is not an error, only the chip says how the printer is.
+      if (await warmPrinter(p.address)) {
+        reachable.current = true;
+        setPrinterStateRaw('connected');
+      } else {
+        setPrinterState(await printerStatus(p.address));
+      }
+    })();
+  }, [setPrinterState]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      const p = printerRef.current;
+      if (!p) return;
+      if (next === 'background' || next === 'inactive') {
+        // For the app the shop switched to: let go now, after any slip under way.
+        releasePrinterNow(p.address);
+        setPrinterState('disconnected');
+      } else if (next === 'active') {
+        if (billOn.current) warmUp('front');
+        else void printerStatus(p.address).then(setPrinterState);
+      }
+    });
+    return () => sub.remove();
+  }, [setPrinterState, warmUp]);
 
   const choosePrinter = useCallback(async (next: PairedPrinter | null) => {
     setPrinter(next);
@@ -377,9 +454,12 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       printerState,
       connectNow,
       printLabels,
+      letGo,
+      setLetGo,
+      warmUp,
     }),
     [busy, printer, choosePrinter, printBill, shareBill, whatsappBill, printPayment, sharePayment, whatsappPayment, printCard, shareCard,
-      printerState, connectNow, printLabels],
+      printerState, connectNow, printLabels, letGo, setLetGo, warmUp],
   );
 
   return (

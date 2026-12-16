@@ -23,7 +23,7 @@ import {
   type Bill,
   type Customer,
   type Payment,
-  whatsappNumber, oldBalanceOf,
+  whatsappNumber, customerTotal, customerTotals,
   paymentAsText, pickLang, type PaymentSlip,
   balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
@@ -531,7 +531,8 @@ export function CustomersPage() {
                   </span>
                 </span>
                 <span style={{ textAlign: 'right' }}>
-                  <span style={{ display: 'block', fontWeight: 700 }}>{money(c.totalBilled)}</span>
+                  {/* Bills plus any old balance (build 110), the total the profile shows. */}
+                  <span style={{ display: 'block', fontWeight: 700 }}>{money(customerTotal(c))}</span>
                   {c.balance !== 0 ? (
                     <span className="small" style={{ color: c.balance > 0 ? 'var(--danger)' : 'var(--soft)' }}>
                       {c.balance > 0 ? t('cs.owes') : t('cs.credit')}
@@ -624,23 +625,24 @@ export function CustomersPage() {
           )}
         >
           {removing ? <p className="notice">{t('cs.removeNote')}</p> : null}
+          {/* Build 110: Total transaction is the bills plus the old balance, Paid the money actually
+              received, so Total - Paid is the Balance (customerTotals). */}
           <div className="stat-row" style={{ marginBottom: 12 }}>
             <div className="stat">
               <span className="muted small">{t('cs.totalTransaction')}</span>
-              <strong>{money(open.customer.totalBilled)}</strong>
+              <strong>{money(customerTotals(open.customer, open.payments).total)}</strong>
             </div>
             <div className="stat">
               <span className="muted small">{t('cs.paid')}</span>
-              {/* Money actually received: an old balance is kept as minus that much, so it is added back. */}
-              <strong>{money(open.customer.totalPaid + oldBalanceOf(open.payments))}</strong>
+              <strong>{money(customerTotals(open.customer, open.payments).paid)}</strong>
             </div>
             <div className="stat">
               <span className="muted small">{t('cs.balance')}</span>
-              <strong>{money(open.customer.balance)}</strong>
+              <strong>{money(customerTotals(open.customer, open.payments).balance)}</strong>
             </div>
           </div>
-          {oldBalanceOf(open.payments) > 0 ? (
-            <p className="muted small" style={{ marginTop: -6 }}>{t('cs.oldIncluded', { amount: money(oldBalanceOf(open.payments)) })}</p>
+          {customerTotals(open.customer, open.payments).old > 0 ? (
+            <p className="muted small" style={{ marginTop: -6 }}>{t('cs.oldIncluded', { amount: money(customerTotals(open.customer, open.payments).old) })}</p>
           ) : null}
 
           <p className="muted small">

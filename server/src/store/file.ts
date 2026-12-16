@@ -81,12 +81,17 @@ export async function createFileRepo(dir: string): Promise<Repo> {
     await fs.rename(tmp, file);
   }
 
-  const toCustomer = (row: CustomerRow): Customer => ({
-    ...row,
-    phones: row.phones && row.phones.length ? row.phones : row.phone ? [row.phone] : [],
-    whatsapp: row.whatsapp ?? '',
-    balance: customerBalance(row),
-  });
+  const toCustomer = (row: CustomerRow): Customer => {
+    // Never a stored oldBalance (build 110): it is worked out per answer, and a backup restored from
+    // the API's own shape could have written a stale one onto the record.
+    const { oldBalance: _stale, ...rest } = row as CustomerRow & { oldBalance?: unknown };
+    return {
+      ...rest,
+      phones: row.phones && row.phones.length ? row.phones : row.phone ? [row.phone] : [],
+      whatsapp: row.whatsapp ?? '',
+      balance: customerBalance(row),
+    };
+  };
   /*
    * When a customer was last in (build 107): their newest bill or payment, which is the day their
    * old balance became what it is. It dates the "Old bal." line; it used to be the newest unpaid
@@ -502,6 +507,16 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         .sort((a, b) => b.at.localeCompare(a.at))
         .slice(0, limit)
         .map((p) => ({ ...p }));
+    },
+
+    async oldBalances(customerId) {
+      const out: Record<string, number> = {};
+      for (const p of db.payments) {
+        if (p.kind !== 'oldBalance' || p.cancelled) continue;
+        if (customerId && p.customerId !== customerId) continue;
+        out[p.customerId] = round2((out[p.customerId] ?? 0) - p.amount);
+      }
+      return out;
     },
 
     async inactiveCustomers(days) {

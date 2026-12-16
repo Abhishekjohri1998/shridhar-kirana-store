@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Quotation } from '@shridhar/shared';
+import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
 import { issueToken, phoneOf, pinMatches, requireAdmin, requireAuth, roleOf, secretMatches } from './auth';
 import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, writeSafetyBackup } from './backup';
 import { env } from './env';
@@ -333,15 +333,25 @@ api.put('/settings', handler(async (req, res) => {
 
 // ---------------------------------------------------------------------------- customers
 
+/**
+ * Each customer with `oldBalance` (build 110): their old balances added up, 0 when none, from every
+ * payment of theirs in one pass, so the list shows the same total transaction as the profile.
+ */
+async function withOldBalances(customers: Customer[], customerId?: string): Promise<Customer[]> {
+  if (customers.length === 0) return customers;
+  const old = await getRepo().oldBalances(customerId);
+  return customers.map((c) => ({ ...c, oldBalance: old[c.id] ?? 0 }));
+}
+
 api.get('/customers', handler(async (_req, res) => {
-  res.json(await getRepo().listCustomers());
+  res.json(await withOldBalances(await getRepo().listCustomers()));
 }));
 
 /** Feeds the suggestions under the name and phone fields at the top of the bill. */
 api.get('/customers/search', handler(async (req, res) => {
   const q = z.string().trim().max(80).default('').parse(req.query.q ?? '');
   const limit = z.coerce.number().int().min(1).max(20).default(8).parse(req.query.limit ?? 8);
-  res.json(await getRepo().searchCustomers(q, limit));
+  res.json(await withOldBalances(await getRepo().searchCustomers(q, limit)));
 }));
 
 api.get('/customers/inactive', handler(async (req, res) => {
@@ -358,8 +368,10 @@ api.get('/customers/inactive', handler(async (req, res) => {
 }));
 
 api.get('/customers/:id', handler(async (req, res) => {
-  const customer = await getRepo().getCustomer(String(req.params.id));
-  if (!customer) throw new HttpError(404, 'No such customer');
+  const found = await getRepo().getCustomer(String(req.params.id));
+  if (!found) throw new HttpError(404, 'No such customer');
+  // With the old balance from all their payments (build 110), not only the hundred listed below.
+  const [customer] = await withOldBalances([found], found.id) as [Customer];
   // Their bills come with them: this is the "customer total transaction" view.
   const bills = await getRepo().listBills(100, customer.id);
   /*

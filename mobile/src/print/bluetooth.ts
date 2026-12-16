@@ -4,6 +4,8 @@ import { planPrintWrites, type PrintSpeed } from '@shridhar/shared';
 import { bytesToBase64 } from '../lib/base64';
 
 const PRINTER_KEY = 'shridhar.printer';
+/** This device's choice of when the printer is let go for other apps (build 110). */
+export const LET_GO_KEY = 'shridhar.printerLetGo';
 
 export type PairedPrinter = { name: string; address: string };
 
@@ -37,33 +39,141 @@ const WRITE_TIMEOUT_MS = 12000;
 const CONNECT_TIMEOUT_MS = 30000;
 
 /**
- * Build 99: the printer is let go this long after the last slip, so another app on the tablet (or
- * a phone) can print on it. These printers take one connection at a time: held all day, the other
- * app could not print, and when it took the printer over, the next slip here failed until the chip
- * was tapped. Within this time the next bill prints at once on the same connection.
+ * When the printer is let go, so another app on the tablet (or a phone) can print on it. These
+ * printers take one connection at a time: held all day, the other app could not print, and when it
+ * took the printer over, the next slip here failed until the chip was tapped (build 99, 45 s after
+ * the last slip; build 101, 3 s). Build 110: letting go a few seconds after every slip meant nearly
+ * every bill waited on a fresh connection before it printed, so it is this device's choice now:
+ *
+ * - 'leave' (the default): held while Billing is open and in front; let go the moment the app goes
+ *   to the background, and after 5 minutes with no slip.
+ * - 'minute': let go a minute after the last slip.
+ * - 'now': let go right after each slip (the old way, the slowest).
  */
-// Build 101: a few seconds, not 45 -- the printer takes one app at a time, and the shop's other app
-// lost it for as long as this one held it. A few seconds still covers a second copy or a label run.
-let releaseAfterMs = 3000;
-let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+export type LetGoMode = 'leave' | 'minute' | 'now';
+export const LET_GO_MODES: readonly LetGoMode[] = ['leave', 'minute', 'now'];
 
-/** Tests shorten the wait. */
-export function setPrinterReleaseForTests(ms: number): void {
-  releaseAfterMs = ms;
+/** A stored choice read back; anything else is the default. */
+export function readLetGo(raw: unknown): LetGoMode {
+  return raw === 'minute' || raw === 'now' || raw === 'leave' ? raw : 'leave';
 }
 
-/** Let the printer go a while after the last use, unless something prints meanwhile. */
-export function releasePrinterLater(address: string): void {
+let letGo: LetGoMode = 'leave';
+/**
+ * How long the printer is held after a slip, per mode; and, in 'now', after a quiet warm-up (which
+ * has to last until Print is pressed, so it is not a few seconds).
+ */
+const holdMs = { now: 3000, minute: 60_000, leave: 5 * 60_000, warmNow: 60_000 };
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+/** Connects and slips under way. The background never pulls the printer from under one. */
+let inUse = 0;
+/** The app went to the background during one of them: let go as soon as it is done. */
+let letGoWhenDone: string | null = null;
+
+/** The mode this device uses. A printer held now is let go by the new rule, from now. */
+export function setPrinterLetGo(mode: LetGoMode, address?: string): void {
+  letGo = readLetGo(mode);
+  if (address && releaseTimer) releasePrinterLater(address);
+}
+
+export function printerLetGo(): LetGoMode {
+  return letGo;
+}
+
+export async function loadPrinterLetGo(): Promise<LetGoMode> {
+  try {
+    return readLetGo(await AsyncStorage.getItem(LET_GO_KEY));
+  } catch {
+    return 'leave';
+  }
+}
+
+export async function savePrinterLetGo(mode: LetGoMode): Promise<void> {
+  try { await AsyncStorage.setItem(LET_GO_KEY, mode); } catch { /* just not remembered */ }
+}
+
+/** Tests shorten the wait after a slip in 'now' (the old single figure). */
+export function setPrinterReleaseForTests(ms: number): void {
+  holdMs.now = ms;
+}
+
+/** Tests shorten every wait. */
+export function setPrinterHoldForTests(ms: Partial<typeof holdMs>): void {
+  Object.assign(holdMs, ms);
+}
+
+/** Tests: no timer left behind, nothing in use, so the next case starts clean. */
+export function resetPrinterForTests(): void {
+  holdPrinter();
+  inUse = 0;
+  letGoWhenDone = null;
+  inflight.clear();
+}
+
+/**
+ * Let the printer go a while after the last use, by this device's mode, unless something prints
+ * meanwhile. `warm`: after a quiet connect, not a slip.
+ */
+export function releasePrinterLater(address: string, warm = false): void {
   if (releaseTimer) clearTimeout(releaseTimer);
+  const ms = letGo === 'now' && warm ? holdMs.warmNow : holdMs[letGo];
   releaseTimer = setTimeout(() => {
     releaseTimer = null;
+    if (inUse > 0) { letGoWhenDone = address; return; }
     void disconnectPrinter(address);
-  }, releaseAfterMs);
+  }, ms);
+}
+
+/**
+ * The app went to the background (build 110): the printer is let go now, so the app the shop
+ * switched to can print. A slip or a connect under way finishes first, then lets go.
+ */
+export function releasePrinterNow(address: string): void {
+  holdPrinter();
+  if (inUse > 0) { letGoWhenDone = address; return; }
+  void disconnectPrinter(address);
 }
 
 function holdPrinter(): void {
   if (releaseTimer) clearTimeout(releaseTimer);
   releaseTimer = null;
+}
+
+/** After a slip or a connect: let go now if the background asked meanwhile, else by the mode. */
+function doneWithPrinter(address: string, warm: boolean): void {
+  inUse = Math.max(0, inUse - 1);
+  if (inUse > 0) return;
+  if (letGoWhenDone === address) {
+    letGoWhenDone = null;
+    holdPrinter();
+    void disconnectPrinter(address);
+    return;
+  }
+  letGoWhenDone = null;
+  releasePrinterLater(address, warm);
+}
+
+/**
+ * One connect at a time per printer (build 110): a warm-up and a print, or two taps on the chip,
+ * share the one under way instead of opening a second RFCOMM socket at once.
+ */
+const inflight = new Map<string, Promise<void>>();
+function connectShared(bt: any, address: string): Promise<void> {
+  const going = inflight.get(address);
+  if (going) return going;
+  const mine: Promise<void> = connect(bt, address).finally(() => {
+    if (inflight.get(address) === mine) inflight.delete(address);
+  });
+  inflight.set(address, mine);
+  return mine;
+}
+
+/** Waits for a connect already under way, if any; its failure is the caller's to retry. */
+async function settleInflight(address: string): Promise<void> {
+  const going = inflight.get(address);
+  if (going) {
+    try { await going; } catch { /* a quiet warm-up that failed: this caller connects itself */ }
+  }
 }
 
 const IN_USE = 'The printer did not answer. If another app or phone is printing on it, wait a moment or close that app, then try again.';
@@ -217,9 +327,12 @@ export async function printBytes(address: string, bytes: Uint8Array, speed: Prin
   }
 
   holdPrinter();
+  inUse += 1;
   try {
+    // A warm-up already connecting: wait for it rather than open a second connection.
+    await settleInflight(address);
     const held = await connected(bt, address);
-    if (!held) await connect(bt, address);
+    if (!held) await connectShared(bt, address);
     let first = true;
     for (const step of planPrintWrites(bytes, speed)) {
       let ok: boolean;
@@ -233,7 +346,7 @@ export async function printBytes(address: string, bytes: Uint8Array, speed: Prin
         // The connection we held was taken over by another app since the last slip, and nothing of
         // this one has printed yet: connect afresh and send it again from the start.
         await forget(bt, address);
-        await connect(bt, address);
+        await connectShared(bt, address);
         ok = await writeBand(bt, address, step.bytes);
       }
       if (!ok) {
@@ -243,8 +356,8 @@ export async function printBytes(address: string, bytes: Uint8Array, speed: Prin
       if (step.waitAfterMs > 0) await sleep(step.waitAfterMs);
     }
   } finally {
-    // Printed or not, the printer is let go in a while, for whichever app needs it next.
-    releasePrinterLater(address);
+    // Printed or not, the printer is let go in a while (by the mode), for whichever app needs it next.
+    doneWithPrinter(address, false);
   }
 }
 
@@ -268,11 +381,58 @@ export async function connectPrinter(address: string): Promise<void> {
   const bt = requireModule();
   await ensurePermissions();
   if ((await bt.isBluetoothEnabled()) === false) throw new PrinterError('Bluetooth is off. Turn it on and try again.');
+  await connectHeld(bt, address);
+}
+
+/** Connected (sharing a connect under way), then held by the mode as after a warm-up. */
+async function connectHeld(bt: any, address: string): Promise<void> {
+  const already = (await connected(bt, address)) && !inflight.has(address);
+  if (already) {
+    // Held already: its release time stays what the last slip set (a warm-up is not a slip).
+    if (!releaseTimer && inUse === 0) releasePrinterLater(address, true);
+    return;
+  }
   holdPrinter();
+  inUse += 1;
   try {
-    if (!(await connected(bt, address))) await connect(bt, address);
+    await settleInflight(address);
+    if (!(await connected(bt, address))) await connectShared(bt, address);
   } finally {
-    releasePrinterLater(address);
+    doneWithPrinter(address, true);
+  }
+}
+
+/** Whether the Bluetooth permissions are already granted, without asking for them. */
+async function permissionsHeld(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const api = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10);
+  if (api < 31) return true;
+  const ask = (PermissionsAndroid as any).check as ((p: string) => Promise<boolean>) | undefined;
+  if (typeof ask !== 'function') return true;
+  try {
+    const perms = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT].filter(Boolean) as string[];
+    for (const p of perms) if (!(await ask(p))) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A quiet connect ahead of Print (build 110): when a bill gets its first line, when its details open,
+ * when the app comes back with a bill on it. Never asks for a permission, never throws, says
+ * nothing: resolves to whether the printer is connected now, for the chip.
+ */
+export async function warmPrinter(address: string): Promise<boolean> {
+  const bt = nativeModule();
+  if (!bt) return false;
+  try {
+    if (!(await permissionsHeld())) return false;
+    if ((await bt.isBluetoothEnabled()) === false) return false;
+    await connectHeld(bt, address);
+    return await connected(bt, address);
+  } catch {
+    return false;
   }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   FALLBACK_UNIT, lineHasSomething, nextTypingLine,
   buildReceipt,
@@ -1253,10 +1253,19 @@ export function BillPage() {
                       {stock.openFor === line.itemId ? (
                         <ul className="stock-list" aria-label={t('stock.matches')}>
                           {stock.items.map((item, at) => (
+                            <Fragment key={item.id}>
+                            {/* Its category's name above the first of each group (build 110): not an
+                                item, so it is never highlighted and takes no index. */}
+                            {stock.heads[at] != null ? (
+                              <li className="stock-head" aria-hidden="true">{stock.heads[at] || t('stock.otherGroup')}</li>
+                            ) : null}
                             <li
-                              key={item.id}
                               className={'stock-item' + (at === stock.highlight ? ' on' : '')}
-                              ref={at === stock.highlight ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                              // Its category's header comes into view with it, when it has one (build 110).
+                              ref={at === stock.highlight ? (el) => {
+                                if (stock.heads[at] != null) el?.previousElementSibling?.scrollIntoView({ block: 'nearest' });
+                                el?.scrollIntoView({ block: 'nearest' });
+                              } : undefined}
                             >
                               {/* The item itself: a tap puts it on in stock's selling unit. */}
                               <button
@@ -1298,6 +1307,7 @@ export function BillPage() {
                                 })}
                               </span>
                             </li>
+                            </Fragment>
                           ))}
                         </ul>
                       ) : null}

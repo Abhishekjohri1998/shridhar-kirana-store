@@ -458,7 +458,8 @@ function build101() {
     stock.includes("if (!writable(el)) return;") && stock.includes('await msSinceStylus()') && stock.includes('autoFocus={penField.pen}'));
   check('its labels keep their spaces (the pattern survives the template)', stock.includes("replace(/\\\\s+/g, ' ')"));
   check('Done never reopens it', /lastPen = 0;\n    cur = null;\n    try \{ el\.focus/.test(stock));
-  eq('the printer is let go a few seconds after the slip', /let releaseAfterMs = 3000;/.test(rd('mobile/src/print/bluetooth.ts')), true);
+  // Build 110: 3 s after the slip is the 'now' mode now; the default holds it while the app is in front.
+  eq('the printer is let go a few seconds after the slip, in "now"', /const holdMs = \{ now: 3000, minute: 60_000, leave: 5 \* 60_000/.test(rd('mobile/src/print/bluetooth.ts')), true);
   eq('an old balance is counted from the payments', shared.oldBalanceOf([{ amount: -750, kind: 'oldBalance' }, { amount: 300 }, { amount: -100, kind: 'oldBalance', cancelled: true }]), 750);
 }
 
@@ -707,8 +708,77 @@ function timeline() {
   }
 }
 
+/* Build 110: the client's feedback on APK 109. */
+function build110() {
+  console.log('\nBuild 110');
+  // A customer's total transaction: bills plus the old balance, so Total - Paid is the Balance.
+  const real = { totalBilled: 3712, totalPaid: 7871 - 10647, balance: 6488 };
+  const pays = [{ amount: -10647, kind: 'oldBalance' }, { amount: 5000 }, { amount: 2871 }];
+  eq('the shop\'s customer: total 14,359, paid 7,871, balance 6,488', shared.customerTotals(real, pays), { total: 14359, paid: 7871, balance: 6488, old: 10647 });
+  const t = shared.customerTotals(real, pays);
+  eq('total less paid is the balance', t.total - t.paid, t.balance);
+  eq('the server\'s figure wins over a short list of payments', shared.customerTotals({ ...real, oldBalance: 10647 }, []).total, 14359);
+  // Old balance of 1000, then Update balance down by 300 (an ordinary payment), and one cancelled.
+  const reduced = { totalBilled: 500, totalPaid: -1000 + 300, balance: 1200 };
+  const rp = [{ amount: -1000, kind: 'oldBalance' }, { amount: 300 }, { amount: -400, kind: 'oldBalance', cancelled: true }];
+  const r = shared.customerTotals(reduced, rp);
+  eq('a reduced balance: total 1,500, paid 300, balance 1,200', r, { total: 1500, paid: 300, balance: 1200, old: 1000 });
+  eq('and still total less paid is the balance', r.total - r.paid, r.balance);
+  eq('no old balance: the bills alone', shared.customerTotals({ totalBilled: 250, totalPaid: 100, balance: 150 }).total, 250);
+  eq('the list\'s total is the same', shared.customerTotal({ totalBilled: 3712, oldBalance: 10647 }), 14359);
+  eq('and without the field, the bills', shared.customerTotal({ totalBilled: 3712 }), 3712);
+  eq('the "billed" sort goes by that total', shared.filterCustomers([
+    { id: 'a', name: 'A', phone: '', since: '', totalBilled: 5000, totalPaid: 0, balance: 5000, billCount: 1, lastVisit: null },
+    { id: 'b', name: 'B', phone: '', since: '', totalBilled: 3712, totalPaid: 0, balance: 14359, billCount: 1, lastVisit: null, oldBalance: 10647 },
+  ], { show: 'all', days: 30, sort: 'billed', dir: 'desc' }, 'en').map((c) => c.id), ['b', 'a']);
+
+  // Suggestions grouped by category, in stock's order.
+  const it = (id, category) => ({ id, nameEn: id, nameKn: '', units: [], ...(category === undefined ? {} : { category }) });
+  const list = [it('toor', 'Dal'), it('sugar', 'Sugar'), it('moong', 'Dal'), it('salt'), it('jaggery', 'sugar '), it('urad', 'Dal'), it('soap', '')];
+  eq('grouped where each category\'s best item was, stock\'s order inside, no category last',
+    shared.groupByCategory(list).map((x) => x.id), ['toor', 'moong', 'urad', 'sugar', 'jaggery', 'salt', 'soap']);
+  eq('a header above the first of each group, "" for the rest',
+    shared.categoryHeads(shared.groupByCategory(list)), ['Dal', null, null, 'Sugar', null, '', null]);
+  const plain = [it('a'), it('b', ''), it('c')];
+  eq('no categories at all: the list as it came', shared.groupByCategory(plain), plain);
+  eq('and no headers', shared.categoryHeads(plain), [null, null, null]);
+  eq('one category and nothing else: one header', shared.categoryHeads(shared.groupByCategory([it('x', 'Oil'), it('y', 'Oil')])), ['Oil', null]);
+  eq('nothing, nothing', shared.groupByCategory([]).length + shared.categoryHeads([]).length, 0);
+  eq('the best match is found in the grouped list too', shared.bestMatch(shared.groupByCategory(list), 'sugar').id, 'sugar');
+
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  const hookM = rd('mobile/src/lib/useStockSuggest.ts');
+  const hookW = rd('client/src/lib/useStockSuggest.ts');
+  check('both hooks group what stock sends, and say where the headers go',
+    [hookM, hookW].every((s) => s.includes('setItems(groupByCategory(list))') && s.includes('heads: categoryHeads(items)')));
+  check('and stay copies of each other', hookM.split('\n').filter((l) => !l.includes('identical copy')).join('\n') === hookW.split('\n').filter((l) => !l.includes('identical copy')).join('\n'));
+  const bill = rd('mobile/src/screens/BillScreen.tsx');
+  const web = rd('client/src/pages/BillPage.tsx');
+  check('tablet: a header row above each group, not an item', bill.includes("stock.heads[at] || t('stock.otherGroup')") && bill.includes('stockItemY.current[at] = e.nativeEvent.layout.y'));
+  check('web: the same', web.includes("stock.heads[at] || t('stock.otherGroup')") && web.includes('className="stock-head"'));
+
+  // The customer row on the Bill screen.
+  for (const f of ['mobile/src/components/CustomerBar.tsx', 'client/src/components/CustomerBar.tsx']) {
+    const src = rd(f);
+    check(f + ': a customer attached any way (a scan too) closes the boxes and shows the chip',
+      src.includes('if (shop.customer === seenCustomer.current) return;') && /setOpen\(false\);[\s\S]{0,40}\}, \[shop\.customer\]\);/.test(src));
+    check(f + ': the chip\'s total includes the old balance', src.includes('money(customerTotal(c))'));
+  }
+  const bar = rd('mobile/src/components/CustomerBar.tsx');
+  check('tablet: Change no longer takes a whole row and squeezes the name out', bar.includes('style={styles.chipButton}') && /chipButton: \{ flexShrink: 0 \}/.test(bar) && /chipName: \{ flex: 1, minWidth: 0/.test(bar));
+
+  // The printer.
+  const prn = rd('mobile/src/lib/usePrint.tsx');
+  check('the printer is let go when the app goes to the background', prn.includes("next === 'background' || next === 'inactive'") && prn.includes('releasePrinterNow(p.address)'));
+  check('and warmed up when it comes back with a bill on it', prn.includes("if (billOn.current) warmUp('front')"));
+  check('the bill warms it up at its first line and at its details', bill.includes("warmPrinterUp('line')") && bill.includes("warmPrinterUp('details')"));
+  const set = rd('mobile/src/screens/SettingsScreen.tsx');
+  check('Settings offers the three ways', set.includes('LET_GO_MODES.map') && set.includes('onChange={printer.setLetGo}'));
+}
+
 async function main() {
   offlineFlag();
+  build110();
   timeline();
   gifts();
   build105();
@@ -837,6 +907,35 @@ async function main() {
     eq('the same again records nothing', same.status + ' ' + same.body.payment, '200 null');
     eq('an unknown customer is a 404', (await call('/customers/nobody/set-balance', 'POST', { balance: 5 })).status, 404);
     eq('a balance that is not a number is refused', (await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 'lots' })).status, 400);
+
+    console.log('\nThe total transaction in the customer list (build 110)');
+    {
+      const oc = (await call('/customers', 'POST', { name: 'Old Book Okka', phone: '9000000790' })).body;
+      await call('/bills', 'POST', { lines: [{ itemId: 'o1', qty: 1, rate: 1341 }], customerId: oc.id, paid: 0 });
+      await call('/bills', 'POST', { lines: [{ itemId: 'o2', qty: 1, rate: 2371 }], customerId: oc.id, paid: 0 });
+      const ob = await call('/customers/' + oc.id + '/old-balance', 'POST', { amount: 10647 });
+      await call('/customers/' + oc.id + '/payments', 'POST', { amount: 7871 });
+      const extra = await call('/customers/' + oc.id + '/old-balance', 'POST', { amount: 50 });
+      await call('/payments/' + extra.body.payment.id + '/cancel', 'POST', {});
+      const listed = (await call('/customers')).body.find((c) => c.id === oc.id);
+      eq('the list carries each customer\'s old balance, less any cancelled', listed.oldBalance, 10647);
+      eq('so the list and the profile say the same total', shared.customerTotal(listed), 14359);
+      eq('and the balance is what it was', listed.balance, 6488);
+      const prof = (await call('/customers/' + oc.id)).body;
+      eq('the profile\'s customer has it too', prof.customer.oldBalance, 10647);
+      eq('profile: total 14,359, paid 7,871, balance 6,488', shared.customerTotals(prof.customer, prof.payments), { total: 14359, paid: 7871, balance: 6488, old: 10647 });
+      eq('Update balance up counts as an old balance', (await call('/customers')).body.find((c) => c.id === abhi.id).oldBalance, 210);
+      eq('and one who never had one, 0', (await call('/customers')).body.find((c) => c.id === ravi.id).oldBalance, 0);
+      const found = (await call('/customers/search?q=Old%20Book')).body.find((c) => c.id === oc.id);
+      eq('the bill\'s customer search has it too', found && found.oldBalance, 10647);
+      check('it was entered as a payment of minus that much', ob.body.payment.amount === -10647);
+      // More than the hundred payments the profile lists: the old balance still counts in full.
+      const many = (await call('/customers', 'POST', { name: 'Many Payments', phone: '9000000791' })).body;
+      await call('/customers/' + many.id + '/old-balance', 'POST', { amount: 1000, at: '2020-01-01T10:00:00.000Z' });
+      for (let i = 0; i < 105; i++) await call('/customers/' + many.id + '/payments', 'POST', { amount: 1 });
+      eq('every payment counts, not only the newest hundred', (await call('/customers')).body.find((c) => c.id === many.id).oldBalance, 1000);
+      eq('the profile too', (await call('/customers/' + many.id)).body.customer.oldBalance, 1000);
+    }
 
     console.log('\nDiwali gifts over the API (build 106)');
     const gc = (await call('/customers', 'POST', { name: 'Gift Guru', phone: '9000000779' })).body;

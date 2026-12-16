@@ -5,7 +5,7 @@ import {
   CUSTOMER_SHOWS, CUSTOMER_SORTS, customerShowCounts, defaultDir, filterCustomers, knownTowns, readCustomerView, townOf,
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
-  stamp, type Bill, type Customer, type Payment, whatsappNumber, oldBalanceOf, type PaymentSlip,
+  stamp, type Bill, type Customer, type Payment, whatsappNumber, customerTotal, customerTotals, type PaymentSlip,
   balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
@@ -519,7 +519,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                   <Text style={styles.small}>{detail}</Text>
                 </View>
                 <View style={styles.right}>
-                  <Text style={styles.name}>{money(c.totalBilled)}</Text>
+                  {/* Bills plus any old balance (build 110), the total the profile shows. */}
+                  <Text style={styles.name}>{money(customerTotal(c))}</Text>
                   {c.balance !== 0 ? (
                     <Text style={[styles.small, { color: c.balance > 0 ? C.danger : C.soft }]}>
                       {(c.balance > 0 ? t('cs.owes') : t('cs.credit')) + money(Math.abs(c.balance))}
@@ -615,25 +616,28 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
         )}
       >
         {removing ? <Notice>{t('cs.removeNote')}</Notice> : null}
-        {open ? (
+        {open ? (() => {
+          /* Build 110: Total transaction is the bills plus the old balance, Paid the money actually
+             received, so Total - Paid is the Balance (customerTotals). */
+          const sums = customerTotals(open.customer, open.payments);
+          return (
           <View>
             <View style={styles.stats}>
               <View style={styles.stat}>
                 <Text style={styles.statLabel}>{t('cs.totalTransaction')}</Text>
-                <Text style={styles.statValue}>{money(open.customer.totalBilled)}</Text>
+                <Text style={styles.statValue}>{money(sums.total)}</Text>
               </View>
               <View style={styles.stat}>
                 <Text style={styles.statLabel}>{t('cs.paid')}</Text>
-                {/* Money actually received: an old balance is kept as minus that much, so it is added back. */}
-                <Text style={styles.statValue}>{money(open.customer.totalPaid + oldBalanceOf(open.payments))}</Text>
+                <Text style={styles.statValue}>{money(sums.paid)}</Text>
               </View>
               <View style={styles.stat}>
                 <Text style={styles.statLabel}>{t('cs.balance')}</Text>
-                <Text style={styles.statValue}>{money(open.customer.balance)}</Text>
+                <Text style={styles.statValue}>{money(sums.balance)}</Text>
               </View>
             </View>
-            {oldBalanceOf(open.payments) > 0 ? (
-              <Text style={styles.small}>{t('cs.oldIncluded', { amount: money(oldBalanceOf(open.payments)) })}</Text>
+            {sums.old > 0 ? (
+              <Text style={styles.small}>{t('cs.oldIncluded', { amount: money(sums.old) })}</Text>
             ) : null}
             <Text style={styles.small}>
               {(customerPhones(open.customer).length ? customerPhones(open.customer).join(', ') + ' · ' : '') +
@@ -765,7 +769,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               );
             })}
           </View>
-        ) : null}
+          );
+        })() : null}
       </Dialog>
 
       {/* A sibling, never nested: this app cannot put a Modal inside a Modal. */}
