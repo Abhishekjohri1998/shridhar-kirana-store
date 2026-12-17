@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FALLBACK_UNIT, bestMatch, categoryHeads, groupByCategory, lastPriceApplies, lineHasSomething, pickRate, qtyForPrice, qtyUntouched, rateForTotal,
+  FALLBACK_UNIT, bestMatch, lastPriceApplies, lineHasSomething, pickRate, qtyForPrice, qtyUntouched, rateForTotal,
   stockQueryOf, pickUnitOf,
 } from '@shridhar/shared';
 import type { BillLine, KnownRate, PriceMemory, StockItem, StockUnit } from '@shridhar/shared';
@@ -31,7 +31,8 @@ export function useStockSuggest() {
   /** The line whose name box is being typed in, and what it says. */
   const [query, setQuery] = useState<{ key: string; q: string } | null>(null);
   /**
-   * Stock's suggestions, grouped by category (build 110, groupByCategory): this order is the one the
+   * Stock's suggestions in stock's own order -- best name match first, then what sells most (build
+   * 111: no longer grouped under category headings, the shop's asking). This order is the one the
    * list shows, the highlight and the arrow keys count in, and Enter picks from.
    */
   const [items, setItems] = useState<StockItem[]>([]);
@@ -69,7 +70,7 @@ export function useStockSuggest() {
       api.stockItems(q, SUGGEST_LIMIT)
         // Nothing for the name alone: what was typed, whole, in case the number is the name.
         .then(async (r) => (listOf(r).length || q === whole ? listOf(r) : listOf(await api.stockItems(whole, SUGGEST_LIMIT))))
-        .then((list) => { if (alive) setItems(groupByCategory(list)); })
+        .then((list) => { if (alive) setItems(list); })
         .catch(() => { if (alive) setItems([]); });
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
@@ -245,7 +246,7 @@ export function useStockSuggest() {
     let list = query?.key === line.itemId && query.q === typed ? items : [];
     if (on && !list.length && typed.trim().length >= 2) {
       list = await api.stockItems(typed.trim())
-        .then((r) => groupByCategory(Array.isArray(r.items) ? r.items : []))
+        .then((r) => (Array.isArray(r.items) ? r.items : []))
         .catch(() => [] as StockItem[]);
       // Where the line is now, and still what was asked about: lines above may have gone, or the
       // shopkeeper may have written something else in it, while stock was answering.
@@ -533,11 +534,6 @@ export function useStockSuggest() {
     /** The line the suggestions belong under, if any are showing. */
     openFor: on && query && items.length > 0 ? query.key : null,
     items,
-    /**
-     * Per item, the category header to show above it: its name, '' for the "Other" group, null for
-     * none (build 110). Headers are not items: they take no index and no highlight.
-     */
-    heads: categoryHeads(items),
     /** The suggestion the arrow keys are on, or -1. */
     highlight,
     moveHighlight,

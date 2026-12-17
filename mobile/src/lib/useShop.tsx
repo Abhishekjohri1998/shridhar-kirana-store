@@ -10,7 +10,7 @@ import {
   coldStart, acceptStockToken, tokenState,
   LINK_RETRY_MS, createLinkWatch, retryDelay, msUntilMidnight, SCREEN_REFRESH_MS, BOOK_STAMP_MS, type LoadState, roundLines, shouldAutoHide, visibleInactive, dismissInactive,
   type Bill, type BillLine, type Customer, type Draft, type Ink, type Item, type Lang, type PersonRole,
-  type ReceiptLabels, type Settings, type T, type TodaySummary, type Quotation, quotationAsBill,
+  type ReceiptLabels, type Settings, type T, type TodaySummary, type Quotation, quotationAsBill, type LiveDraft,
 } from '@shridhar/shared';
 
 /** What a stock suggestion fills a line with. */
@@ -247,6 +247,8 @@ type Shop = {
    * bill and marks the quotation billed. False when MAX_PARKED tabs are already open.
    */
   billFromQuotation: (q: Quotation) => Promise<boolean>;
+  /** Another device's open bill, as a new tab here (build 111). False when no tab is free. */
+  openLiveDraft: (live: LiveDraft) => Promise<boolean>;
   /**
    * History -> Quotations -> Edit: the quotation in a tab of its own, as a quotation; Save then
    * changes it in place, keeping its number. Its tab when it is already open. False when MAX_PARKED
@@ -618,6 +620,39 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     });
     return true;
   }, [parked.list]);
+
+  /**
+   * Another device's open bill, carried on with here as a new tab (build 111): its lines (new ids),
+   * who it is for -- the customer read again, with what they owe now -- and what was typed.
+   */
+  const openLiveDraft = useCallback(async (live: LiveDraft): Promise<boolean> => {
+    if (parked.list.length >= MAX_PARKED) return false;
+    let who: Customer | null = null;
+    let balanceAt: string | null = null;
+    if (live.customer?.id) {
+      try {
+        const got = await api.getCustomer(live.customer.id);
+        who = got.customer;
+        balanceAt = got.balanceAt;
+      } catch { /* removed since: the bill goes on without a customer */ }
+    }
+    setParked((prev) => {
+      if (prev.list.length >= MAX_PARKED) return prev;
+      const fresh: Draft = {
+        ...emptyDraft(nextLineId('bill')),
+        lines: live.lines.map((l) => ({ ...l, itemId: nextLineId() })),
+        customer: who,
+        customerBalanceAt: balanceAt,
+        typed: who ? { name: '', nameKn: '', phone: '' } : live.typed,
+        paidInput: live.paidInput ?? '',
+        note: live.note ?? '',
+        ...(live.hideNames ? { hideNames: true } : {}),
+        ...(live.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
+      };
+      return { list: [...prev.list, fresh], activeId: fresh.id };
+    });
+    return true;
+  }, [parked.list.length]);
 
   const billFromQuotation = useCallback(async (q: Quotation): Promise<boolean> => {
     if (parked.list.length >= MAX_PARKED) return false;
@@ -1581,7 +1616,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       setLineName, setLineGiven, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
-      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
+      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, openLiveDraft, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
       customerBalanceAt, setCustomer, saveCustomer, setPaidInput, setPrintBalance, setNote,
       customerDraft, setCustomerDraft,
       saveSettings, forgetEverything, dataVersion,
@@ -1595,7 +1630,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,
       stockOn, pickStockItem,
       parked, newBill, switchBill, closeBill,
-      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
+      quotationMode, setQuotationMode, fromQuotation, billFromQuotation, openLiveDraft, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
       customerBalanceAt, setCustomer, saveCustomer, setPrintBalance, setNote, customerDraft, saveSettings,
       forgetEverything, dataVersion,
     ],

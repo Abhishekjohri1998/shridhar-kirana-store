@@ -161,6 +161,24 @@ says a negative balance as an advance (`pay.advanceAmt`).
 - **Suggestions by category:** `groupByCategory`/`categoryHeads` in `shared/src/stock.ts`, applied in
   both `useStockSuggest.ts` copies; headers are rows, not items (no index, no highlight).
 
+**Build 111:**
+- **No category headings in item suggestions** (the shop's asking): both `useStockSuggest.ts`
+  copies keep stock's order. `groupByCategory`/`categoryHeads` stay in `stock.ts`, unused.
+  Typing a group's name still lists its items (stock's search).
+- **AC** on the keypad clears the box and every item the keypad put on the bill
+  (`onClearAll`/`calcClearAll`).
+- **Print shows the bill first:** the Print button, the keypad's 🖨 and the print shortcut open
+  the preview; its footer has Print bill (`bill.printBill`), which saves and prints.
+- **Camera quantity:** after an item scan, the camera shows one less / the quantity / one more
+  for that line (`camQty` -> `stock.onQty`).
+- **Bills open on other devices:** each device sends its open bills (`draftForDevices`, every
+  `LIVE_POLL_MS` when changed, or every `LIVE_HEARTBEAT_MS`), and lists the others'
+  (`useLiveDrafts` in both apps, `/api/live/drafts`).
+  - The server keeps them in memory only (`server/src/liveDrafts.ts`, 10 min TTL).
+  - "Take over here" opens a copy as a new tab (`openLiveDraft`); the owner learns it was taken
+    and closes its tab.
+  - Saved bills already reached every device through the book stamp (`BOOK_STAMP_MS`).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

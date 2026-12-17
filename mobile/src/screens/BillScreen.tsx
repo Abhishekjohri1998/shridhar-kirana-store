@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import {
   FALLBACK_UNIT, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
-  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan,
+  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan, liveDraftBill, type LiveDraftEntry,
   isDraftEmpty, money, pageFlip, parsePaid, parsePrice, round2, slipTailPadding,
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
@@ -27,6 +27,7 @@ import { onHardwareKey, onHardwareScan, onHardwareShortcut, setSuggestOpen, setT
 import { api } from '../lib/api';
 import { DateTimeField } from '../components/DateTimeField';
 import { CameraScan } from '../components/CameraScan';
+import { useLiveDrafts } from '../lib/useLiveDrafts';
 import { C, R, TYPE, shadow } from '../theme';
 
 /**
@@ -164,14 +165,49 @@ export function BillScreen() {
    * screen shows and sends the code (hwScan); stock knows every code, billing only asks. A scan
    * goes on the open bill: one more of a product already on it, else the blank line at the foot.
    */
-  const [scanNote, setScanNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  /** What the last scan did; an item scanned names its line and quantity, for the camera's box (build 111). */
+  const [scanNote, setScanNote] = useState<{ text: string; bad?: boolean; key?: string; qty?: number } | null>(null);
   /** The camera as a scanner (build 105), open over the Bill screen. */
   const [camOpen, setCamOpen] = useState(false);
   useEffect(() => {
     if (!scanNote) return undefined;
+    // In the camera an item's note stays, with its quantity box, until the next scan.
+    if (camOpen && scanNote.key) return undefined;
     const timer = setTimeout(() => setScanNote(null), scanNote.bad ? 6000 : 3000);
     return () => clearTimeout(timer);
-  }, [scanNote]);
+  }, [scanNote, camOpen]);
+  /*
+   * Bills open on the shop's other devices (build 111): listed under a button in the tab row, each
+   * to look at or take over. One taken from here closes, and the notice says where it went.
+   */
+  const live = useLiveDrafts();
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [liveView, setLiveView] = useState<LiveDraftEntry | null>(null);
+  useEffect(() => {
+    if (!live.moved) return;
+    setScanNote({ text: t('live.movedAway', { name: live.moved }), bad: true });
+    live.clearMoved();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.moved]);
+  const liveWho = (e: LiveDraftEntry) =>
+    e.draft.customer?.name || e.draft.customer?.nameKn || e.draft.typed.name.trim() || e.draft.typed.phone.trim() || t('live.walkIn');
+  const liveAgo = (e: LiveDraftEntry) => t('live.ago', { n: Math.max(0, Math.round((Date.now() - e.at) / 1000)) });
+  const takeLive = async (e: LiveDraftEntry) => {
+    const ok = await live.take(e);
+    setLiveOpen(false);
+    setLiveView(null);
+    setScanNote({ text: ok ? t('live.taken') : t('live.takeFailed'), bad: !ok });
+  };
+  /** The camera's quantity box (build 111): the scanned line takes it as if typed in its own box. */
+  const camQty = (key: string, qty: number) => {
+    if (!(qty > 0)) return;
+    const index = shop.cart.findIndex((l) => l.itemId === key);
+    const line = index >= 0 ? shop.cart[index] : undefined;
+    if (!line) return;
+    stock.onQty(index, line, qty);
+    clearTyped(key);
+    setScanNote((n) => (n && n.key === key ? { ...n, qty } : n));
+  };
   const onScan = useRef<(code: string) => void>(() => undefined);
   onScan.current = (code: string) => {
     void (async () => {
@@ -211,6 +247,8 @@ export function BillScreen() {
         text: done.more
           ? t('bill.scanMore', { name, qty: String(done.qty) })
           : t('bill.scanAdded', { name, rate: unit ? '₹' + money(unit.price) : '' }),
+        key: done.key,
+        qty: done.qty,
       });
     })();
   };
@@ -285,13 +323,12 @@ export function BillScreen() {
   const stockListRef = useRef<ScrollView>(null);
   const stockItemY = useRef<number[]>([]);
   /** Where the category header above an item sits (build 110), by the item's index, so it shows too. */
-  const stockHeadY = useRef<number[]>([]);
   const stockListMax = Math.max(200, Math.round(height * 0.36));
   useEffect(() => {
-    const y = stockHeadY.current[stock.highlight] ?? stockItemY.current[stock.highlight];
+    const y = stockItemY.current[stock.highlight];
     if (stock.highlight >= 0 && y != null) stockListRef.current?.scrollTo({ y: Math.max(0, y - 8), animated: true });
   }, [stock.highlight]);
-  useEffect(() => { stockItemY.current = []; stockHeadY.current = []; }, [stock.items]);
+  useEffect(() => { stockItemY.current = []; }, [stock.items]);
   const stockRef = useRef(stock);
   stockRef.current = stock;
   useEffect(() => { setSuggestOpen(stockOpen != null); }, [stockOpen]);
@@ -426,6 +463,14 @@ export function BillScreen() {
     const live = calcLive.current;
     calcLive.current = null;
     if (live) setCalcTerms((ts) => [...ts, live]);
+  };
+  /** AC (build 111): every item the keypad put on this bill comes off, and its sum starts again. */
+  const calcClearAll = () => {
+    const live = calcLive.current;
+    calcLive.current = null;
+    if (live) shop.dropCalcLine(live.id);
+    for (const term of calcTerms) shop.dropCalcLine(term.id);
+    setCalcTerms([]);
   };
   const calcUndo = (): string | null => {
     const last = calcTerms[calcTerms.length - 1];
@@ -1001,7 +1046,8 @@ export function BillScreen() {
   const [calcPrintAsk, setCalcPrintAsk] = useState(0);
   useEffect(() => {
     if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;
-    void onPrint();
+    // The bill on screen first, Print at its foot (build 111).
+    setPreview(draft());
     // Only the ask starts it; everything else is read as it stands on that render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calcPrintAsk]);
@@ -1097,7 +1143,7 @@ export function BillScreen() {
       case 'tickAll': if (written.length > 0) shop.setAllGiven(!allGiven); return;
       case 'preview': if (hasSomething) setPreview(draft()); return;
       case 'save': if (hasSomething && !saving) void onSave(); return;
-      case 'print': if (hasSomething && !saving && !printer.busy) void onPrint(); return;
+      case 'print': if (hasSomething && !saving && !printer.busy) setPreview(draft()); return;
       case 'calculator': calcBus.open(); return;
       default: return; // toggleApp and history belong to the shell.
     }
@@ -1181,6 +1227,17 @@ export function BillScreen() {
         >
           <Text style={styles.tabNewText}>{'📷 ' + t('cam.scan')}</Text>
         </Pressable>
+        {/* Bills open on the shop's other devices (build 111): only when there are some. */}
+        {live.others.length > 0 ? (
+          <Pressable
+            onPress={() => { setLiveView(null); setLiveOpen(true); }}
+            style={[styles.tabNew, styles.modeOptOn]}
+            accessibilityRole="button"
+            accessibilityLabel={t('live.title')}
+          >
+            <Text style={[styles.tabNewText, styles.modeOptTextOn]}>{t('live.chip', { n: live.others.length })}</Text>
+          </Pressable>
+        ) : null}
         {/* How new lines start on this tablet: writing or typing. Kept on the device. */}
         <View style={styles.modeSwitch} accessibilityRole="radiogroup" accessibilityLabel={t('bill.newLines')}>
           {(['ink', 'text'] as const).map((m) => (
@@ -1589,17 +1646,6 @@ export function BillScreen() {
                       >
                         {stock.items.map((item, at) => (
                           <Fragment key={item.id}>
-                          {/* Its category's name above the first of each group (build 110): not an
-                              item, so it is never highlighted and takes no index. */}
-                          {stock.heads[at] != null ? (
-                            <Text
-                              style={styles.stockHead}
-                              numberOfLines={1}
-                              onLayout={(e) => { stockHeadY.current[at] = e.nativeEvent.layout.y; }}
-                            >
-                              {stock.heads[at] || t('stock.otherGroup')}
-                            </Text>
-                          ) : null}
                           <View
                             style={[styles.stockItem, at === stock.highlight && styles.stockItemOn]}
                             onLayout={(e) => { stockItemY.current[at] = e.nativeEvent.layout.y; }}
@@ -1767,7 +1813,7 @@ export function BillScreen() {
       {calcOn && view === 'items' ? (
         <CalcPad
           key={calcPadKey}
-          terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}
+          terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} onClearAll={calcClearAll}
           onType={calcType} onLeave={calcLeave}
           onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
         />
@@ -1952,11 +1998,12 @@ export function BillScreen() {
             style={{ flex: 1 }}
             onPress={() => void onSave()}
           />
+          {/* Print shows the bill first; Print bill at the foot of it sends it (build 111). */}
           <Button
             label={'🖨️ ' + (printer.busy ? t('bill.printing') : t('bill.print'))}
             disabled={!hasSomething || printer.busy || saving}
             style={{ flex: 1.4 }}
-            onPress={() => void onPrint()}
+            onPress={() => setPreview(draft())}
           />
         </View>
           </>
@@ -1989,10 +2036,59 @@ export function BillScreen() {
         visible={preview != null}
         title={t('bill.receiptPreview')}
         onClose={() => setPreview(null)}
-        footer={<Button label={t('common.close')} tone="plain" onPress={() => setPreview(null)} style={{ flex: 1 }} />}
+        footer={
+          <>
+            <Button label={t('common.close')} tone="plain" onPress={() => setPreview(null)} style={{ flex: 1 }} />
+            <Button
+              label={'🖨️ ' + (printer.busy ? t('bill.printing') : t('bill.printBill'))}
+              disabled={!hasSomething || printer.busy || saving}
+              onPress={() => { setPreview(null); void onPrint(); }}
+              style={{ flex: 1.6 }}
+            />
+          </>
+        }
       >
         {preview ? <ReceiptView doc={buildReceipt(preview, shop.settings, shop.receiptLabels)} /> : null}
         <Text style={styles.provisional}>{t('bill.provisional')}</Text>
+      </Dialog>
+
+      {/* Bills open on other devices (build 111): the list, or one of them as it would print. */}
+      <Dialog
+        visible={liveOpen}
+        title={t('live.title')}
+        onClose={() => { setLiveOpen(false); setLiveView(null); }}
+        footer={liveView ? (
+          <>
+            <Button label={t('live.back')} tone="plain" onPress={() => setLiveView(null)} style={{ flex: 1 }} />
+            <Button label={t('live.take')} onPress={() => void takeLive(liveView)} style={{ flex: 1.4 }} />
+          </>
+        ) : (
+          <Button label={t('common.close')} tone="plain" onPress={() => setLiveOpen(false)} style={{ flex: 1 }} />
+        )}
+      >
+        {liveView ? (
+          <>
+            <Text style={styles.payLabel}>{liveView.deviceName + ' · ' + liveWho(liveView) + ' · ' + liveAgo(liveView)}</Text>
+            <ReceiptView doc={buildReceipt(liveDraftBill(liveView, (shop.bills[0]?.no ?? 0) + 1), shop.settings, shop.receiptLabels)} />
+          </>
+        ) : (
+          <>
+            <Text style={styles.offline}>{t('live.hint')}</Text>
+            {live.others.length === 0 ? <Text style={styles.payLabel}>{t('live.none')}</Text> : null}
+            {live.others.map((e) => (
+              <View key={e.draftId} style={styles.liveRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.liveName} numberOfLines={1}>{e.deviceName + ' · ' + liveWho(e)}</Text>
+                  <Text style={styles.payLabel}>
+                    {t('live.items', { n: e.draft.lines.length }) + ' · ' + money(e.total) + ' · ' + liveAgo(e)}
+                  </Text>
+                </View>
+                <Button label={t('live.view')} tone="plain" onPress={() => setLiveView(e)} />
+                <Button label={t('live.take')} onPress={() => void takeLive(e)} />
+              </View>
+            ))}
+          </>
+        )}
       </Dialog>
 
       {/* The camera as a scanner (build 105): each code goes the Bluetooth scanner's way. */}
@@ -2001,6 +2097,7 @@ export function BillScreen() {
         onCode={(code) => onScan.current(code)}
         onClose={() => setCamOpen(false)}
         note={scanNote}
+        onQty={camQty}
         t={t}
       />
 
@@ -2199,11 +2296,8 @@ const styles = StyleSheet.create({
     borderRadius: R.md, ...shadow(2),
   },
   stockItem: { paddingHorizontal: 10, paddingVertical: 7, borderBottomWidth: 1, borderColor: C.line },
-  /** A category's name above its items in the suggestions (build 110), as the Customers list heads a town. */
-  stockHead: {
-    fontSize: 12, fontWeight: '800', letterSpacing: 0.8, color: C.soft, textTransform: 'uppercase',
-    paddingHorizontal: 10, paddingTop: 8, paddingBottom: 4, backgroundColor: C.well, borderBottomWidth: 1, borderColor: C.line,
-  },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line },
+  liveName: { fontSize: 16, fontWeight: '700', color: C.ink },
   /* The suggestion the keyboard's arrows are on: the same wash as a ticked line. */
   stockItemOn: { backgroundColor: C.accentWash },
   stockName: { fontSize: 15, color: C.ink, marginBottom: 5 },

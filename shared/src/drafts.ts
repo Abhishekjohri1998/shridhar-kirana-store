@@ -1,6 +1,6 @@
 import { billTotal, isPriceOnly, roundLines } from './doc';
 import { receiptStyleOf } from './types';
-import type { BillLine, Customer, Ink, StockTicks } from './types';
+import type { Bill, BillLine, Customer, Ink, StockTicks } from './types';
 
 /**
  * A bill being written, whole enough to put down and pick up again.
@@ -194,6 +194,88 @@ export function draftForStock(d: Draft, closed = false) {
     if (step === 0 || JSON.stringify(body).length <= STOCK_DRAFT_MAX_BYTES) return body;
   }
   return wrap(build(0));
+}
+
+/** How big a bill in progress sent to the shop's other devices may get (build 111). */
+export const LIVE_DRAFT_MAX_BYTES = 150_000;
+/** How often a device sends its open bills and looks at the other devices' (build 111). */
+export const LIVE_POLL_MS = 4_000;
+/** An open bill nobody changed is sent again this often anyway, so it stays listed elsewhere. */
+export const LIVE_HEARTBEAT_MS = 30_000;
+
+/**
+ * A bill being written on one device, as the shop's other devices see it (build 111): enough to
+ * look at it and to carry on with it there. Writing is thinned, like stock's copy, if the whole
+ * would pass LIVE_DRAFT_MAX_BYTES, and left off as a last resort.
+ */
+export type LiveDraft = {
+  draftId: string;
+  kind?: 'quotation';
+  customer: { id: string; name: string; nameKn?: string; phone?: string } | null;
+  typed: { name: string; nameKn: string; phone: string };
+  paidInput: string;
+  note: string;
+  hideNames?: boolean;
+  lines: BillLine[];
+};
+
+/** One open bill on another device, as the server lists it. */
+export type LiveDraftEntry = { draftId: string; deviceName: string; at: number; total: number; draft: LiveDraft };
+
+export function draftForDevices(d: Draft): LiveDraft {
+  const kept = d.lines.filter(lineHasSomething);
+  const build = (step: number): BillLine[] => kept.map((l) => {
+    if (step === 1) return l;
+    const { ink, moreInk, ...rest } = l;
+    if (step === 0) return rest as BillLine;
+    return {
+      ...rest,
+      ...(ink && ink.strokes.length ? { ink: slimInk(ink, step) } : {}),
+      ...(moreInk && moreInk.length ? { moreInk: moreInk.filter((i) => i.strokes.length).map((i) => slimInk(i, step)) } : {}),
+    } as BillLine;
+  });
+  const c = d.customer;
+  const wrap = (lines: BillLine[]): LiveDraft => ({
+    draftId: d.draftId,
+    ...(d.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
+    customer: c ? { id: c.id, name: c.name, ...(c.nameKn ? { nameKn: c.nameKn } : {}), ...(c.phone ? { phone: c.phone } : {}) } : null,
+    typed: d.typed,
+    paidInput: d.paidInput,
+    note: d.note,
+    ...(d.hideNames ? { hideNames: true } : {}),
+    lines,
+  });
+  for (const step of [1, 2, 4, 8]) {
+    const body = wrap(build(step));
+    if (JSON.stringify(body).length <= LIVE_DRAFT_MAX_BYTES) return body;
+  }
+  return wrap(build(0));
+}
+
+/**
+ * Another device's open bill as a bill, for its preview: who, the lines, the total, nothing paid yet.
+ * `no` is the number it would most likely get, as a bill's own preview shows (provisional).
+ */
+export function liveDraftBill(e: LiveDraftEntry, no = 0): Bill {
+  const d = e.draft;
+  const who = d.customer
+    ? { id: d.customer.id, name: d.customer.name, nameKn: d.customer.nameKn, phone: d.customer.phone ?? '' }
+    : d.typed.name.trim() || d.typed.nameKn.trim() || d.typed.phone.trim()
+      ? { id: 'pending', name: d.typed.name.trim(), nameKn: d.typed.nameKn.trim(), phone: d.typed.phone.trim() }
+      : null;
+  return {
+    no,
+    at: new Date(e.at).toISOString(),
+    ...(d.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
+    ...(who ? { customer: who } : {}),
+    lines: d.lines,
+    total: e.total,
+    paid: e.total,
+    balance: 0,
+    showBalance: false,
+    ...(d.hideNames ? { hideNames: true } : {}),
+    note: d.note,
+  } as Bill;
 }
 
 /**

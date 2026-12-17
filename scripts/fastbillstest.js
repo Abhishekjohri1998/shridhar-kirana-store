@@ -502,8 +502,9 @@ function calcBilling() {
       src.includes("const id = calcLive.current?.id ?? nextLineId('calc');\n    calcLive.current = null;"));
     check(app + ': saved or taken off while typed, the keypad starts afresh', src.includes('key={calcPadKey}')
       && src.includes('if (live && !shop.cart.some((l) => l.itemId === live.id)) {'));
-    check(app + ': its print key prints after the render that has the item it just added',
-      src.includes('if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;\n    void onPrint();'));
+    // Build 111: the bill on screen first, Print bill at its foot.
+    check(app + ': its print key shows the bill after the render that has the item it just added',
+      src.includes('if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;\n    // The bill on screen first, Print at its foot (build 111).\n    setPreview(draft());'));
   }
   // Build 103: the shop's drawing. AC C ÷ 🖨 / 7 8 9 − / 4 5 6 × / 1 2 3 and 0 = . beside a tall +.
   const tab = rd('mobile/src/components/CalcPad.tsx');
@@ -749,13 +750,14 @@ function build110() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   const hookM = rd('mobile/src/lib/useStockSuggest.ts');
   const hookW = rd('client/src/lib/useStockSuggest.ts');
-  check('both hooks group what stock sends, and say where the headers go',
-    [hookM, hookW].every((s) => s.includes('setItems(groupByCategory(list))') && s.includes('heads: categoryHeads(items)')));
+  // Build 111: no category headings in the suggestions, the shop's asking; stock's order as it comes.
+  check('both hooks keep stock\'s order, with no category headings (build 111)',
+    [hookM, hookW].every((s) => s.includes('setItems(list)') && !s.includes('groupByCategory(') && !s.includes('categoryHeads(')));
   check('and stay copies of each other', hookM.split('\n').filter((l) => !l.includes('identical copy')).join('\n') === hookW.split('\n').filter((l) => !l.includes('identical copy')).join('\n'));
   const bill = rd('mobile/src/screens/BillScreen.tsx');
   const web = rd('client/src/pages/BillPage.tsx');
-  check('tablet: a header row above each group, not an item', bill.includes("stock.heads[at] || t('stock.otherGroup')") && bill.includes('stockItemY.current[at] = e.nativeEvent.layout.y'));
-  check('web: the same', web.includes("stock.heads[at] || t('stock.otherGroup')") && web.includes('className="stock-head"'));
+  check('tablet: no heading rows in the suggestions', !bill.includes('stock.heads') && bill.includes('stockItemY.current[at] = e.nativeEvent.layout.y'));
+  check('web: the same', !web.includes('stock.heads') && !web.includes('className="stock-head"'));
 
   // The customer row on the Bill screen.
   for (const f of ['mobile/src/components/CustomerBar.tsx', 'client/src/components/CustomerBar.tsx']) {
@@ -776,8 +778,40 @@ function build110() {
   check('Settings offers the three ways', set.includes('LET_GO_MODES.map') && set.includes('onChange={printer.setLetGo}'));
 }
 
+/* Build 111: AC clears all, Print shows the bill first, the camera's quantity, bills on other devices. */
+function build111() {
+  console.log('\nBuild 111');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  for (const f of ['mobile/src/components/CalcPad.tsx', 'client/src/components/CalcPad.tsx']) {
+    check(f + ': AC clears the box and every item the keypad put on', rd(f).includes("if (k === 'AC') { setEntry(''); onClearAll(); return; }"));
+  }
+  for (const [app, f] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
+    const src = rd(f);
+    check(app + ': AC takes off the live item and every added one', src.includes('for (const term of calcTerms) shop.dropCalcLine(term.id);') && src.includes('onClearAll={calcClearAll}'));
+    check(app + ': Print, 🖨 and the shortcut all show the bill first', !src.includes('void onPrint();\n    // Only the ask') && src.includes("case 'print': if (hasSomething && !saving && !printer.busy) setPreview(draft()); return;") && (src.match(/setPreview\(draft\(\)\)/g) || []).length >= 4);
+    check(app + ': the preview ends in Print bill', src.includes("t('bill.printBill')") && src.includes('setPreview(null); void onPrint();'));
+    check(app + ': bills on other devices, to view or take over', src.includes('useLiveDrafts()') && src.includes("t('live.take')") && src.includes('liveDraftBill(liveView, '));
+  }
+  const cam = rd('mobile/src/components/CameraScan.tsx');
+  check('camera: the scanned item\'s quantity, one less, typed, one more', cam.includes('onQty(note.key,') && cam.includes("t('cam.less')") && cam.includes("t('cam.more')"));
+  check('camera: the box sets the line as its own box would', rd('mobile/src/screens/BillScreen.tsx').includes('stock.onQty(index, line, qty);\n    clearTyped(key);'));
+  // What other devices are sent of an open bill.
+  const ink = { w: 300, h: 80, strokes: [Array.from({ length: 4000 }, (_, i) => i % 300)] };
+  const d = { ...shared.emptyDraft('t1'), customer: { id: 'p9', name: 'Ravi', phone: '9886012345', since: '', totalBilled: 0, totalPaid: 0, balance: 0, billCount: 0, lastVisit: null },
+    lines: [{ itemId: 'a', nameEn: 'Sugar', nameKn: '', qty: 2, rate: 46 }, { itemId: 'b', nameEn: '', nameKn: '', qty: 1, rate: 0 }, { itemId: 'c', nameEn: '', nameKn: '', ink, qty: 1, rate: 90 }],
+    paidInput: '100', note: 'Deliver' };
+  const live = shared.draftForDevices(d);
+  eq('the lines with something on them', live.lines.map((l) => l.itemId), ['a', 'c']);
+  check('with who, what was paid, the note', live.customer.name === 'Ravi' && live.paidInput === '100' && live.note === 'Deliver' && live.draftId === d.draftId);
+  const big = { ...d, lines: Array.from({ length: 40 }, (_, i) => ({ itemId: 'w' + i, nameEn: '', nameKn: '', ink, qty: 1, rate: 1 })) };
+  check('a lot of writing is thinned to fit', JSON.stringify(shared.draftForDevices(big)).length <= shared.LIVE_DRAFT_MAX_BYTES);
+  const asBill = shared.liveDraftBill({ draftId: 'x', deviceName: 'Counter 2', at: Date.parse('2026-12-17T10:00:00Z'), total: 182, draft: live });
+  check('previewed as a bill: who, lines, total', asBill.customer.name === 'Ravi' && asBill.lines.length === 2 && asBill.total === 182);
+}
+
 async function main() {
   offlineFlag();
+  build111();
   build110();
   timeline();
   gifts();
@@ -950,6 +984,24 @@ async function main() {
     eq('marking the same year twice keeps one', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 2025, given: true, note: 'Again' })).body.customer.gifts.map((g) => g.note ?? ''), ['Again']);
     eq('an unknown customer is a 404', (await call('/customers/nobody/gift', 'POST', { year: 2026, given: true })).status, 404);
     eq('a silly year is refused', (await call('/customers/' + gc.id + '/gift', 'POST', { year: 1999, given: true })).status, 400);
+
+    console.log('\nBills open on other devices (build 111)');
+    const lv = (body) => ({ device: 'tab-A', deviceName: 'Ravi', total: 92, draft: { draftId: 'd_live1', customer: null, typed: { name: '', nameKn: '', phone: '' }, paidInput: '', note: '', lines: [{ itemId: 'l1', nameEn: 'Sugar', nameKn: '', qty: 2, rate: 46 }] }, ...body });
+    eq('a device sends its open bill', (await call('/live/drafts/d_live1', 'PUT', lv({}))).body.taken, null);
+    eq('its own device does not list it', (await call('/live/drafts?device=tab-A')).body.drafts.length, 0);
+    const seen = (await call('/live/drafts?device=tab-B')).body.drafts;
+    eq('another device does, with who sent it and the total', seen.map((e) => e.deviceName + ' ' + e.total + ' ' + e.draft.lines.length), ['Ravi 92 1']);
+    eq('a mismatched id is refused', (await call('/live/drafts/other', 'PUT', lv({}))).status, 400);
+    const took = await call('/live/drafts/d_live1/take', 'POST', { device: 'tab-B', deviceName: 'Counter' });
+    eq('another device takes it over', took.status + ' ' + took.body.draft.lines[0].nameEn, '200 Sugar');
+    eq('nobody else can take it twice', (await call('/live/drafts/d_live1/take', 'POST', { device: 'web-C', deviceName: 'Web' })).status, 409);
+    eq('it is listed nowhere now', (await call('/live/drafts?device=web-C')).body.drafts.length, 0);
+    eq('its own device is told where it went', JSON.stringify((await call('/live/drafts?device=tab-A')).body.taken), '[{"draftId":"d_live1","by":"Counter"}]');
+    eq('and a send after that says so', (await call('/live/drafts/d_live1', 'PUT', lv({}))).body.taken, 'Counter');
+    await call('/live/drafts/d_live2', 'PUT', lv({ draft: { ...lv({}).draft, draftId: 'd_live2' } }));
+    await call('/live/drafts/d_live2?device=tab-B', 'DELETE');
+    eq('only its own device takes a bill down', (await call('/live/drafts?device=tab-B')).body.drafts.length, 1);
+    eq('saved there: gone', (await call('/live/drafts/d_live2?device=tab-A', 'DELETE')).status + ' ' + (await call('/live/drafts?device=tab-B')).body.drafts.length, '204 0');
 
     console.log('\nThe old balance is dated when they were last in (build 107)');
     const od = (await call('/customers', 'POST', { name: 'Old Date', phone: '9000000780' })).body;

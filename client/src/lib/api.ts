@@ -1,6 +1,6 @@
 import { LOAD_TIMEOUT_MS, SAVE_TIMEOUT_MS } from '@shridhar/shared';
 import type { Bill, BillLine, Customer, Item, Payment, Settings, TodaySummary } from '@shridhar/shared';
-import type { Quotation, ScanAnswer, StockItem, StockQuote, StockTicks, draftForStock } from '@shridhar/shared';
+import type { LiveDraft, LiveDraftEntry, Quotation, ScanAnswer, StockItem, StockQuote, StockTicks, draftForStock } from '@shridhar/shared';
 
 const TOKEN_KEY = 'shridhar.token';
 
@@ -252,6 +252,15 @@ export const api = {
         + (stockId ? '&stockId=' + encodeURIComponent(stockId) : '')
         + (customer ? '&customer=' + encodeURIComponent(customer) : ''),
     ),
+  /** Bills being written on the shop's devices (build 111). */
+  liveDrafts: (device: string) =>
+    request<{ drafts: LiveDraftEntry[]; taken: { draftId: string; by: string }[] }>('/live/drafts?device=' + encodeURIComponent(device)),
+  putLiveDraft: (body: { device: string; deviceName: string; total: number; draft: LiveDraft }) =>
+    request<{ taken: string | null }>('/live/drafts/' + encodeURIComponent(body.draft.draftId), { method: 'PUT', body: JSON.stringify(body) }),
+  dropLiveDraft: (draftId: string, device: string) =>
+    request<void>('/live/drafts/' + encodeURIComponent(draftId) + '?device=' + encodeURIComponent(device), { method: 'DELETE' }),
+  takeLiveDraft: (draftId: string, device: string, deviceName: string) =>
+    request<{ draft: LiveDraft }>('/live/drafts/' + encodeURIComponent(draftId) + '/take', { method: 'POST', body: JSON.stringify({ device, deviceName }) }),
   stockDraft: (body: ReturnType<typeof draftForStock>) =>
     request<{ ticks: StockTicks }>('/stock/draft', { method: 'POST', body: JSON.stringify(body) }),
 };

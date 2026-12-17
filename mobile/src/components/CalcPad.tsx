@@ -17,7 +17,7 @@ const PRINT = 'print';
  * puts 3 in the quantity box. The keys sit in a block about 60% of the width, as drawn (build 104).
  */
 export function CalcPad({
-  terms, total, onAdd, onUndo, onType, onLeave, onPrint, printing, t,
+  terms, total, onAdd, onUndo, onType, onLeave, onPrint, onClearAll, printing, t,
 }: {
   /** The items this keypad put on the bill, as typed. */
   terms: string[];
@@ -32,6 +32,8 @@ export function CalcPad({
   onLeave: () => void;
   /** Saves and prints the bill, once the item just added is on it. */
   onPrint: () => void;
+  /** AC (build 111): every item this keypad put on the bill comes off. */
+  onClearAll: () => void;
   /** A bill is being saved or printed: the print key waits. */
   printing: boolean;
   t: (key: MsgKey, vars?: Record<string, string | number>) => string;
@@ -74,7 +76,8 @@ export function CalcPad({
       if (commit()) onPrint();
       return;
     }
-    if (k === 'AC') { setEntry(''); return; }
+    // All clear, as on any calculator: the box, and every item the keypad put on the bill.
+    if (k === 'AC') { setEntry(''); onClearAll(); return; }
     if (k === 'C') {
       if (latest.current) { setEntry((e) => e.slice(0, -1)); return; }
       const back = onUndo();

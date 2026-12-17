@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeType } from 'expo-camera';
 import type { MsgKey } from '@shridhar/shared';
 import { C, R } from '../theme';
@@ -19,18 +19,27 @@ const SAME_CODE_MS = 2500;
 type Translate = (key: MsgKey, vars?: Record<string, string | number>) => string;
 
 export function CameraScan({
-  visible, onCode, onClose, note, t,
+  visible, onCode, onClose, note, onQty, t,
 }: {
   visible: boolean;
   onCode: (code: string) => void;
   onClose: () => void;
-  /** What the last code did, from the Bill screen ("Sugar added"). */
-  note: { text: string; bad?: boolean } | null;
+  /** What the last code did, from the Bill screen ("Sugar added"); an item names its line and quantity. */
+  note: { text: string; bad?: boolean; key?: string; qty?: number } | null;
+  /** The quantity of the line just scanned, changed here (build 111). */
+  onQty?: (key: string, qty: number) => void;
   t: Translate;
 }) {
   const [permission, ask] = useCameraPermissions();
   const [light, setLight] = useState(false);
   const last = useRef<{ code: string; at: number } | null>(null);
+  // The quantity box as typed; follows the bill whenever a scan or a step changes it.
+  const [qtyText, setQtyText] = useState('');
+  useEffect(() => { setQtyText(note?.qty != null ? String(note.qty) : ''); }, [note?.key, note?.qty]);
+  const setQty = (qty: number) => {
+    if (!note?.key || !onQty || !(qty > 0)) return;
+    onQty(note.key, Math.round(qty * 1000) / 1000);
+  };
 
   useEffect(() => {
     if (!visible) { setLight(false); return; }
@@ -77,6 +86,30 @@ export function CameraScan({
           {note ? (
             <Text style={[styles.note, note.bad ? styles.noteBad : null]} numberOfLines={2}>{note.text}</Text>
           ) : null}
+          {/* How many of what was just scanned: one less, typed, one more (build 111). */}
+          {note?.key && note.qty != null && onQty ? (
+            <View style={styles.qtyRow}>
+              <Pressable style={styles.qtyStep} onPress={() => setQty((note.qty ?? 1) - 1)} accessibilityLabel={t('cam.less')}>
+                <Text style={styles.qtyStepText}>−</Text>
+              </Pressable>
+              <TextInput
+                style={styles.qtyBox}
+                value={qtyText}
+                keyboardType="decimal-pad"
+                selectTextOnFocus
+                accessibilityLabel={t('cam.qty')}
+                onChangeText={(v) => {
+                  const clean = v.replace(/[^\d.]/g, '').slice(0, 7);
+                  setQtyText(clean);
+                  const n = Number(clean);
+                  if (clean !== '' && Number.isFinite(n) && n > 0) setQty(n);
+                }}
+              />
+              <Pressable style={styles.qtyStep} onPress={() => setQty((note.qty ?? 0) + 1)} accessibilityLabel={t('cam.more')}>
+                <Text style={styles.qtyStepText}>+</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <View style={styles.row}>
             <Pressable style={[styles.btn, styles.plain, light ? styles.on : null]} onPress={() => setLight(!light)}>
               <Text style={[styles.btnText, styles.plainText, light ? styles.onText : null]}>🔦 {t('cam.light')}</Text>
@@ -111,6 +144,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: R.sm, overflow: 'hidden', maxWidth: 640,
   },
   noteBad: { color: C.danger, backgroundColor: C.dangerWash },
+  qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  qtyStep: { width: 56, height: 52, borderRadius: R.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.92)' },
+  qtyStepText: { fontSize: 28, fontWeight: '800', color: C.ink },
+  qtyBox: {
+    width: 110, height: 52, borderRadius: R.sm, backgroundColor: '#fff', color: C.ink,
+    fontSize: 24, fontWeight: '800', textAlign: 'center', paddingVertical: 0,
+  },
   row: { flexDirection: 'row', gap: 12 },
   btn: { backgroundColor: C.accent, paddingHorizontal: 22, paddingVertical: 14, borderRadius: R.sm, minWidth: 120, alignItems: 'center' },
   btnText: { color: C.accentInk, fontSize: 17, fontWeight: '800' },

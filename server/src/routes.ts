@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
+import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, type LiveDraft, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
 import { issueToken, phoneOf, pinMatches, requireAdmin, requireAuth, roleOf, secretMatches } from './auth';
 import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, writeSafetyBackup } from './backup';
 import { env } from './env';
@@ -13,6 +13,7 @@ import {
   STOCK_BIG_TIMEOUT_MS, bigAsk, stockAuth, stockBarcode, stockDraft, stockErrorOf, stockItems, stockLinkOn, stockQuote, stockSession, stockShopAuth,
 } from './stockLink';
 import { ensureRoundTo } from './roundTo';
+import { dropLiveDraft, listLiveDrafts, putLiveDraft, takeLiveDraft } from './liveDrafts';
 import { DuplicateClientId, cleanAliases } from './store/types';
 
 
@@ -1232,6 +1233,40 @@ api.get('/stock/barcode', handler(async (req, res) => {
     return;
   }
   res.status(503).json({ off: true, error: 'Stock did not answer' });
+}));
+
+/*
+ * Bills being written on the shop's devices (build 111): each device sends its open bills and
+ * lists the others', and one can take another's over. In memory only (liveDrafts.ts).
+ */
+const liveDevice = z.string().trim().min(4).max(80);
+const liveName = z.string().trim().min(1).max(60);
+const liveDraftBody = z.object({
+  device: liveDevice,
+  deviceName: liveName,
+  total: z.coerce.number().finite(),
+  draft: z.object({
+    draftId: z.string().trim().min(1).max(80),
+    lines: z.array(z.record(z.string(), z.unknown())).max(300),
+  }).passthrough(),
+});
+api.get('/live/drafts', handler(async (req, res) => {
+  res.json(listLiveDrafts(liveDevice.parse(req.query.device)));
+}));
+api.put('/live/drafts/:draftId', handler(async (req, res) => {
+  const body = liveDraftBody.parse(req.body);
+  if (body.draft.draftId !== String(req.params.draftId)) throw new HttpError(400, 'Draft id does not match');
+  res.json(putLiveDraft(body.device, body.deviceName, body.total, body.draft as unknown as LiveDraft));
+}));
+api.delete('/live/drafts/:draftId', handler(async (req, res) => {
+  dropLiveDraft(String(req.params.draftId), liveDevice.parse(req.query.device));
+  res.status(204).end();
+}));
+api.post('/live/drafts/:draftId/take', handler(async (req, res) => {
+  const body = z.object({ device: liveDevice, deviceName: liveName }).parse(req.body);
+  const draft = takeLiveDraft(String(req.params.draftId), body.device, body.deviceName);
+  if (!draft) throw new HttpError(409, 'That bill is no longer open on the other device');
+  res.json({ draft });
 }));
 
 api.post('/stock/draft', handler(async (req, res) => {

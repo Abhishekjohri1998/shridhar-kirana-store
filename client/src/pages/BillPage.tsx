@@ -17,7 +17,7 @@ import {
   roundedLineAmount, roundLines,
   lineName,
   slipTailPadding,
-  carriedBalance, advanceFor, dayInput, editedBillDate, localInput, parseDayInput, customerIdFromScan, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
+  carriedBalance, advanceFor, dayInput, editedBillDate, localInput, parseDayInput, customerIdFromScan, liveDraftBill, type LiveDraftEntry, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
   dateStamp,
   type Bill,
   type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
@@ -32,6 +32,7 @@ import { CustomerBar, type CustomerFocus } from '../components/CustomerBar';
 import { Dialog } from '../components/Dialog';
 import { InkPad, type InkPadHandle } from '../components/InkPad';
 import { ReceiptView } from '../components/ReceiptView';
+import { useLiveDrafts } from '../lib/useLiveDrafts';
 import { usePrint } from '../lib/usePrint';
 import { useKeepFresh, useShop } from '../lib/useShop';
 import { useStockSuggest } from '../lib/useStockSuggest';
@@ -137,6 +138,28 @@ export function BillPage() {
     calcLive.current = null;
     setCalcPadKey((n) => n + 1);
   }, [shop.activeDraftId]);
+  /*
+   * Bills open on the shop's other devices (build 111): listed under a button in the tab row, each
+   * to look at or take over. One taken from here closes, and the notice says where it went.
+   */
+  const live = useLiveDrafts();
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [liveView, setLiveView] = useState<LiveDraftEntry | null>(null);
+  useEffect(() => {
+    if (!live.moved) return;
+    setScanNote({ text: t('live.movedAway', { name: live.moved }), bad: true });
+    live.clearMoved();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.moved]);
+  const liveWho = (e: LiveDraftEntry) =>
+    e.draft.customer?.name || e.draft.customer?.nameKn || e.draft.typed.name.trim() || e.draft.typed.phone.trim() || t('live.walkIn');
+  const liveAgo = (e: LiveDraftEntry) => t('live.ago', { n: Math.max(0, Math.round((Date.now() - e.at) / 1000)) });
+  const takeLive = async (e: LiveDraftEntry) => {
+    const ok = await live.take(e);
+    setLiveOpen(false);
+    setLiveView(null);
+    setScanNote({ text: ok ? t('live.taken') : t('live.takeFailed'), bad: !ok });
+  };
   /* The keypad's item stays in sight (build 105), after the render that has its row. */
   const calcFollow = useRef<string | null>(null);
   useEffect(() => {
@@ -174,6 +197,14 @@ export function BillPage() {
     const live = calcLive.current;
     calcLive.current = null;
     if (live) setCalcTerms((ts) => [...ts, live]);
+  };
+  /** AC (build 111): every item the keypad put on this bill comes off, and its sum starts again. */
+  const calcClearAll = () => {
+    const live = calcLive.current;
+    calcLive.current = null;
+    if (live) shop.dropCalcLine(live.id);
+    for (const term of calcTerms) shop.dropCalcLine(term.id);
+    setCalcTerms([]);
   };
   const calcUndo = (): string | null => {
     const last = calcTerms[calcTerms.length - 1];
@@ -757,7 +788,8 @@ export function BillPage() {
   const [calcPrintAsk, setCalcPrintAsk] = useState(0);
   useEffect(() => {
     if (calcPrintAsk === 0 || !hasSomething || printer.busy || saving) return;
-    void onPrint();
+    // The bill on screen first, Print at its foot (build 111).
+    setPreview(draft());
     // Only the ask starts it; everything else is read as it stands on that render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calcPrintAsk]);
@@ -853,7 +885,7 @@ export function BillPage() {
       case 'tickAll': if (written.length > 0) shop.setAllGiven(!allGiven); return;
       case 'preview': if (hasSomething) setPreview(draft()); return;
       case 'save': if (hasSomething && !saving) void onSave(); return;
-      case 'print': if (hasSomething && !saving && !printer.busy) void onPrint(); return;
+      case 'print': if (hasSomething && !saving && !printer.busy) setPreview(draft()); return;
       case 'calculator': calcBus.open(); return;
       default: return; // toggleApp: nothing to switch to on the web; bill and settings: App.tsx.
     }
@@ -942,6 +974,12 @@ export function BillPage() {
         <button type="button" className={'btn plain calc-bill-toggle' + (calcOn ? ' on' : '')} aria-pressed={calcOn} onClick={() => setCalcOn(!calcOn)}>
           🧮 {t('calc.bill')}
         </button>
+        {/* Bills open on the shop's other devices (build 111): only when there are some. */}
+        {live.others.length > 0 ? (
+          <button type="button" className="btn plain calc-bill-toggle on" onClick={() => { setLiveView(null); setLiveOpen(true); }}>
+            {t('live.chip', { n: live.others.length })}
+          </button>
+        ) : null}
         {/* How new lines start on this computer: writing or typing. Kept on the device. */}
         <span className="mode-switch" role="group" aria-label={t('bill.newLines')} title={t('bill.newLines')}>
           <button type="button" className={newLines === 'ink' ? 'on' : ''} aria-pressed={newLines === 'ink'} onClick={() => setNewLines('ink')}>{t('bill.modeWrite')}</button>
@@ -1254,18 +1292,9 @@ export function BillPage() {
                         <ul className="stock-list" aria-label={t('stock.matches')}>
                           {stock.items.map((item, at) => (
                             <Fragment key={item.id}>
-                            {/* Its category's name above the first of each group (build 110): not an
-                                item, so it is never highlighted and takes no index. */}
-                            {stock.heads[at] != null ? (
-                              <li className="stock-head" aria-hidden="true">{stock.heads[at] || t('stock.otherGroup')}</li>
-                            ) : null}
                             <li
                               className={'stock-item' + (at === stock.highlight ? ' on' : '')}
-                              // Its category's header comes into view with it, when it has one (build 110).
-                              ref={at === stock.highlight ? (el) => {
-                                if (stock.heads[at] != null) el?.previousElementSibling?.scrollIntoView({ block: 'nearest' });
-                                el?.scrollIntoView({ block: 'nearest' });
-                              } : undefined}
+                              ref={at === stock.highlight ? (el) => { el?.scrollIntoView({ block: 'nearest' }); } : undefined}
                             >
                               {/* The item itself: a tap puts it on in stock's selling unit. */}
                               <button
@@ -1411,7 +1440,7 @@ export function BillPage() {
 
       {calcOn ? <CalcPad
         key={calcPadKey}
-        terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}
+        terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} onClearAll={calcClearAll}
         onType={calcType} onLeave={calcLeave}
         onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
       /> : null}
@@ -1583,10 +1612,11 @@ export function BillPage() {
           <button className="btn plain" disabled={!hasSomething || saving} onClick={onSave}>
             📂 {t('common.save')}
           </button>
+          {/* Print shows the bill first; Print bill at the foot of it sends it (build 111). */}
           <button
             className={printer.busy ? 'btn busy' : 'btn'}
             disabled={!hasSomething || printer.busy || saving}
-            onClick={onPrint}
+            onClick={() => setPreview(draft())}
           >
             🖨️ {printer.busy ? t('bill.printing') : t('bill.print')}
           </button>
@@ -1598,15 +1628,65 @@ export function BillPage() {
           title={t('bill.receiptPreview')}
           onClose={() => setPreview(null)}
           footer={
-            <button className="btn plain" style={{ gridColumn: '1 / -1' }} onClick={() => setPreview(null)}>
-              {t('common.close')}
-            </button>
+            <>
+              <button className="btn plain" onClick={() => setPreview(null)}>
+                {t('common.close')}
+              </button>
+              {/* Enter prints: the button has the focus as the preview opens. */}
+              <button
+                className="btn"
+                autoFocus
+                disabled={!hasSomething || printer.busy || saving}
+                onClick={() => { setPreview(null); void onPrint(); }}
+              >
+                🖨️ {printer.busy ? t('bill.printing') : t('bill.printBill')}
+              </button>
+            </>
           }
         >
           <ReceiptView doc={buildReceipt(preview, shop.settings, shop.receiptLabels)} />
           <p className="muted small center" style={{ marginBottom: 0 }}>
             {t('bill.provisional')}
           </p>
+        </Dialog>
+      ) : null}
+
+      {liveOpen ? (
+        <Dialog
+          title={t('live.title')}
+          onClose={() => { setLiveOpen(false); setLiveView(null); }}
+          footer={liveView ? (
+            <>
+              <button className="btn plain" onClick={() => setLiveView(null)}>{t('live.back')}</button>
+              <button className="btn" onClick={() => void takeLive(liveView)}>{t('live.take')}</button>
+            </>
+          ) : (
+            <button className="btn plain" style={{ gridColumn: '1 / -1' }} onClick={() => setLiveOpen(false)}>{t('common.close')}</button>
+          )}
+        >
+          {liveView ? (
+            <>
+              <p className="muted small" style={{ marginTop: 0 }}>{liveView.deviceName + ' · ' + liveWho(liveView) + ' · ' + liveAgo(liveView)}</p>
+              <ReceiptView doc={buildReceipt(liveDraftBill(liveView, (shop.bills[0]?.no ?? 0) + 1), shop.settings, shop.receiptLabels)} />
+            </>
+          ) : (
+            <>
+              <p className="muted small" style={{ marginTop: 0 }}>{t('live.hint')}</p>
+              {live.others.length === 0 ? <p className="muted">{t('live.none')}</p> : null}
+              <div className="list">
+                {live.others.map((e) => (
+                  <div key={e.draftId} className="list-row live-row">
+                    <span className="grow">
+                      <span style={{ display: 'block', fontWeight: 700 }}>{e.deviceName + ' · ' + liveWho(e)}</span>
+                      <span className="muted small">{t('live.items', { n: e.draft.lines.length }) + ' · ' + money(e.total) + ' · ' + liveAgo(e)}</span>
+                    </span>
+                    <button className="btn plain slim" onClick={() => setLiveView(e)}>{t('live.view')}</button>
+                    <button className="btn slim" onClick={() => void takeLive(e)}>{t('live.take')}</button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </Dialog>
       ) : null}
 

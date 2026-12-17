@@ -163,7 +163,8 @@ console.log('\nWiring (build 64)');
   check('web: the bill page leaves Alt+C to the shell', rd('client/src/pages/BillPage.tsx').includes("action === 'settings' || action === 'customers') return;"));
   check('tablet: Alt+B, Alt+S / F9 and Alt+C from any screen', rd('mobile/App.tsx').includes("global === 'bill' || global === 'settings' || global === 'customers'"));
   for (const f of ['mobile/src/screens/BillScreen.tsx', 'client/src/pages/BillPage.tsx']) {
-    check(f + ': Ctrl+Shift+P prints', rd(f).includes("case 'print': if (hasSomething && !saving && !printer.busy) void onPrint(); return;"));
+    // Build 111: the bill on screen first, Print bill at its foot.
+    check(f + ': Ctrl+Shift+P shows the bill, ready to print', rd(f).includes("case 'print': if (hasSomething && !saving && !printer.busy) setPreview(draft()); return;"));
   }
   const stock = rd('mobile/src/screens/StockScreen.tsx');
   check('stock spinner: onLoadStart no longer sets it', !/onLoadStart=\{[^\n]*setLoading\(true\)/.test(stock));

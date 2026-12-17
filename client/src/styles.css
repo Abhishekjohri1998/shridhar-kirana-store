@@ -1906,13 +1906,6 @@ select.input {
 }
 .stock-item { display: flex; flex-direction: column; gap: 5px; padding: 7px 10px; }
 .stock-item + .stock-item { border-top: 1px solid var(--line); }
-/* A category's name above its items (build 110), as the Customers list heads a town. Not an item. */
-.stock-head {
-  padding: 8px 10px 4px; font-size: 0.78rem; font-weight: 700; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--ink-500); background: var(--paper-0);
-  border-bottom: 1px solid var(--line);
-}
-.stock-item + .stock-head { border-top: 1px solid var(--line); }
 /* The suggestion the arrow keys are on: Enter takes this one. */
 .stock-item.on { background: var(--brand-wash); }
 .stock-name {
@@ -1995,3 +1988,6 @@ select.input {
   .bill-layout.calc-on > .calc-pad { grid-column: 2; grid-row: 3 / span 2; align-self: start; margin: var(--pad) var(--pad) 0 0; max-width: none; }
   .bill-layout.calc-on > .cart { grid-column: 1; grid-row: 4; }
 }
+
+/* A bill open on another device (build 111): who and what, then View and Take over. */
+.live-row { gap: 8px; align-items: center; }
