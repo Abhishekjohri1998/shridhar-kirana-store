@@ -179,6 +179,11 @@ says a negative balance as an advance (`pay.advanceAmt`).
     and closes its tab.
   - Saved bills already reached every device through the book stamp (`BOOK_STAMP_MS`).
 
+**Build 112:** the keypad's items are read off the bill by their `calc-` ids (`calcLines`,
+`calcDone`), not kept in a list beside it: that list (`calcTerms`, builds 102-111) was emptied by
+a tab switch and a restart, and AC then took nothing off. The typed item changes through `setLive`,
+which redraws (`setCalcBeat`), so the top line and C never read a stale state.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

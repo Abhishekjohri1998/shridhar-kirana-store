@@ -490,7 +490,7 @@ function calcBilling() {
     const shop = rd(app + '/src/lib/useShop.tsx').replace(/\r\n/g, '\n');
     check(app + ': a keypad line goes above the blank line at the foot', shop.includes('return last && !lineHasSomething(last) ? [...prev.slice(0, -1), line, last] : [...prev, line];'));
   }
-  const padProps = 'terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}';
+  const padProps = 'terms={calcDone.map(calcTermOf)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo}';
   const padPrint = 'onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}';
   for (const [app, file] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
     const src = rd(file);
@@ -499,7 +499,7 @@ function calcBilling() {
       src.includes('const got = calcTyping(text);') && src.includes("const id = live?.id ?? nextLineId('calc');")
       && src.includes('onType={calcType} onLeave={calcLeave}'));
     check(app + ': + leaves the typed line where it is and starts the next',
-      src.includes("const id = calcLive.current?.id ?? nextLineId('calc');\n    calcLive.current = null;"));
+      src.includes("const id = calcLive.current?.id ?? nextLineId('calc');\n    setLive(null);"));
     check(app + ': saved or taken off while typed, the keypad starts afresh', src.includes('key={calcPadKey}')
       && src.includes('if (live && !shop.cart.some((l) => l.itemId === live.id)) {'));
     // Build 111: the bill on screen first, Print bill at its foot.
@@ -787,7 +787,11 @@ function build111() {
   }
   for (const [app, f] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
     const src = rd(f);
-    check(app + ': AC takes off the live item and every added one', src.includes('for (const term of calcTerms) shop.dropCalcLine(term.id);') && src.includes('onClearAll={calcClearAll}'));
+    // Build 112: found on the bill by their 'calc-' ids, so a tab switch or a restart cannot hide them.
+    check(app + ': AC takes off every keypad line on the bill', src.includes("const calcLines = shop.cart.filter((l) => l.itemId.startsWith('calc-'));")
+      && src.includes('for (const l of calcLines) shop.dropCalcLine(l.itemId);') && src.includes('onClearAll={calcClearAll}') && !src.includes('calcTerms'));
+    check(app + ': C brings back the last keypad line on the bill, read as it is now', src.includes('const last = done[done.length - 1];') && src.includes('setCalcBeat((n) => n + 1);'));
+    check(app + ': the keypad\'s top line is read off the bill', src.includes('terms={calcDone.map(calcTermOf)}'));
     check(app + ': Print, 🖨 and the shortcut all show the bill first', !src.includes('void onPrint();\n    // Only the ask') && src.includes("case 'print': if (hasSomething && !saving && !printer.busy) setPreview(draft()); return;") && (src.match(/setPreview\(draft\(\)\)/g) || []).length >= 4);
     check(app + ': the preview ends in Print bill', src.includes("t('bill.printBill')") && src.includes('setPreview(null); void onPrint();'));
     check(app + ': bills on other devices, to view or take over', src.includes('useLiveDrafts()') && src.includes("t('live.take')") && src.includes('liveDraftBill(liveView, '));

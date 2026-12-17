@@ -379,38 +379,45 @@ export function BillScreen() {
   };
   /*
    * Calculator billing (build 102): a keypad under the bill, each + one item. On for the bill it was
-   * turned on for (build 105), not the device. The items it put on are remembered by line id, so C
-   * can take the last one back; a line saved, cleared or removed by hand drops out of that by itself.
+   * turned on for (build 105), not the device. Its items are found on the bill by their ids
+   * (build 112), so C takes the last one back and AC all of them, however long ago they went on.
    */
   const calcOn = shop.calcOn;
   const setCalcOn = shop.setCalcOn;
-  const [calcTerms, setCalcTerms] = useState<{ id: string; text: string }[]>([]);
-  useEffect(() => {
-    setCalcTerms((ts) => {
-      const kept = ts.filter((x) => shop.cart.some((l) => l.itemId === x.id));
-      return kept.length === ts.length ? ts : kept;
-    });
-  }, [shop.cart]);
+  /*
+   * The keypad's items (build 112): read off the bill itself -- the lines whose ids it gave them,
+   * 'calc-...' -- not kept in a list beside it. That list was emptied by a switch to another tab and
+   * by a restart, and AC and C then found nothing to take off while the items stayed on the bill.
+   */
+  const calcLines = shop.cart.filter((l) => l.itemId.startsWith('calc-'));
   /*
    * The item the keypad is typing (build 103): on the bill from the first key, the number in its
    * rate box and what comes after × in its quantity box; + leaves it there and starts the next.
    */
   const calcLive = useRef<{ id: string; text: string } | null>(null);
+  /** A redraw whenever the item being typed changes (build 112): the keypad's top line and C read it. */
+  const [, setCalcBeat] = useState(0);
+  const setLive = (v: { id: string; text: string } | null) => {
+    calcLive.current = v;
+    setCalcBeat((n) => n + 1);
+  };
   /** Bumped to give the keypad an empty box: a new bill, or the item being typed gone from this one. */
   const [calcPadKey, setCalcPadKey] = useState(0);
   useEffect(() => {
     // Saved, cleared or taken off by hand while it was being typed: the keypad starts afresh.
     const live = calcLive.current;
     if (live && !shop.cart.some((l) => l.itemId === live.id)) {
-      calcLive.current = null;
+      setLive(null);
       setCalcPadKey((n) => n + 1);
     }
   }, [shop.cart]);
   useEffect(() => {
-    setCalcTerms([]);
-    calcLive.current = null;
+    setLive(null);
     setCalcPadKey((n) => n + 1);
   }, [shop.activeDraftId]);
+  /** The items already added, as the keypad's top line shows them: its lines but the one being typed. */
+  const calcDone = calcLines.filter((l) => l.itemId !== calcLive.current?.id);
+  const calcTermOf = (l: BillLine) => calcTermText({ rate: l.rate, qty: l.qty > 0 ? l.qty : 1 });
   /*
    * The keypad's item stays in sight (build 105): the eighth item was below the fold with the keys
    * open. Done after the render that has the row, and again once it has been measured.
@@ -440,11 +447,11 @@ export function BillScreen() {
     const live = calcLive.current;
     if (!got) {
       if (live) shop.dropCalcLine(live.id);
-      calcLive.current = null;
+      setLive(null);
       return;
     }
     const id = live?.id ?? nextLineId('calc');
-    calcLive.current = { id, text: calcTermText(got) };
+    setLive({ id, text: calcTermText(got) });
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
     calcFollow.current = id;
   };
@@ -452,38 +459,32 @@ export function BillScreen() {
     const got = calcTerm(text);
     if (!got) return false;
     const id = calcLive.current?.id ?? nextLineId('calc');
-    calcLive.current = null;
+    setLive(null);
     shop.addCalcLine({ id, rate: got.rate, qty: got.qty });
-    setCalcTerms((ts) => [...ts, { id, text }]);
     calcFollow.current = id;
     return true;
   };
   /** The keypad put away with an item half typed: it stays on the bill as it is. */
   const calcLeave = () => {
-    const live = calcLive.current;
-    calcLive.current = null;
-    if (live) setCalcTerms((ts) => [...ts, live]);
+    setLive(null);
   };
-  /** AC (build 111): every item the keypad put on this bill comes off, and its sum starts again. */
+  /**
+   * AC (build 111, 112): every item the keypad put on this bill comes off -- each line with a keypad
+   * id, so also those added before a tab switch or a restart -- and its sum starts again.
+   */
   const calcClearAll = () => {
-    const live = calcLive.current;
-    calcLive.current = null;
-    if (live) shop.dropCalcLine(live.id);
-    for (const term of calcTerms) shop.dropCalcLine(term.id);
-    setCalcTerms([]);
+    setLive(null);
+    for (const l of calcLines) shop.dropCalcLine(l.itemId);
   };
+  /** C on an empty box: the last item added goes back to being typed; AC takes it off. */
   const calcUndo = (): string | null => {
-    const last = calcTerms[calcTerms.length - 1];
+    // Read off the bill as it is now, not as the last redraw saw it.
+    const done = shop.cart.filter((l) => l.itemId.startsWith('calc-') && l.itemId !== calcLive.current?.id);
+    const last = done[done.length - 1];
     if (!last) return null;
-    const line = shop.cart.find((l) => l.itemId === last.id);
-    setCalcTerms((ts) => ts.slice(0, -1));
-    if (line) {
-      // Back to being typed: it stays on the bill and follows the keys again; AC takes it off.
-      const text = calcTermText({ rate: line.rate, qty: line.qty > 0 ? line.qty : 1 });
-      calcLive.current = { id: last.id, text };
-      return text;
-    }
-    return last.text;
+    const text = calcTermOf(last);
+    setLive({ id: last.itemId, text });
+    return text;
   };
 
   /** The line whose pen is rubbing out rather than writing, if any. */
@@ -1813,7 +1814,7 @@ export function BillScreen() {
       {calcOn && view === 'items' ? (
         <CalcPad
           key={calcPadKey}
-          terms={calcTerms.map((x) => x.text)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} onClearAll={calcClearAll}
+          terms={calcDone.map(calcTermOf)} total={shop.cartTotal} onAdd={calcAdd} onUndo={calcUndo} onClearAll={calcClearAll}
           onType={calcType} onLeave={calcLeave}
           onPrint={() => setCalcPrintAsk((n) => n + 1)} printing={printer.busy || saving} t={t}
         />
