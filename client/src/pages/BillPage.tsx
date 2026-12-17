@@ -452,7 +452,11 @@ export function BillPage() {
     const wanted = wantName.current;
     if (wanted == null) return;
     // '' means "whichever line is newest", which is the one this typing brought into being.
-    const target = wanted === '' ? shop.cart[shop.cart.length - 1]?.itemId : wanted;
+    const newest = shop.cart[shop.cart.length - 1];
+    // The newest line is the blank one only once it is there: a pick can move its line up beside
+    // its category (groupLineByCategory), leaving a filled line last for a render. Wait for the blank.
+    if (wanted === '' && newest && lineHasSomething(newest)) return;
+    const target = wanted === '' ? newest?.itemId : wanted;
     const field = target ? names.current[target] : null;
     if (!field) return;
     wantName.current = null;

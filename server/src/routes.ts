@@ -54,6 +54,9 @@ const lineBody = z.object({
   // lets stock match the line exactly. Short and bounded, like every other field here.
   unit: z.string().trim().max(24).optional(),
   stockItemId: z.string().trim().max(80).optional(),
+  // The picked item's stock category, which keeps the bill's lines grouped. Kept only beside a
+  // stockItemId (savedLines); absent on every older bill.
+  category: z.string().trim().max(80).optional(),
   // Left off the paper and the WhatsApp text; still counted.
   hidden: z.boolean().optional(),
 });
@@ -1056,6 +1059,7 @@ function savedLines(lines: z.infer<typeof lineBody>[], roundTo: number): BillLin
     ...(l.inkRows === 2 ? { inkRows: 2 as const } : {}),
     ...(l.unit ? { unit: l.unit } : {}),
     ...(l.stockItemId ? { stockItemId: l.stockItemId } : {}),
+    ...(l.stockItemId && l.category ? { category: l.category } : {}),
     ...(l.hidden ? { hidden: true } : {}),
   }));
 }

@@ -66,6 +66,8 @@ const lineSchema = new Schema<BillLine>(
     // typed freely or written by hand, and that must stay distinguishable from an empty unit.
     unit: { type: String, required: false },
     stockItemId: { type: String, required: false },
+    // The picked item's stock category (keeps lines grouped). Optional, no default.
+    category: { type: String, required: false },
     // Left off the paper, still in the total. Optional, no default: absent prints as before.
     hidden: { type: Boolean, required: false },
   },

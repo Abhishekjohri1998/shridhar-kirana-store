@@ -158,6 +158,9 @@ export function useStockSuggest() {
     const typed = typedQty.current[line.itemId];
     delete typedQty.current[line.itemId];
     const qty = typed ?? (line.qty > 0 ? line.qty : 1);
+    // The typed quantity goes on first, by index: the pick may move the line beside the others of
+    // its category, and after that this index is another line's. Everything below is by itemId.
+    if (typed) shop.setLineQty(index, typed);
     shop.pickStockItem(index, {
       nameEn: item.nameEn,
       nameKn: item.nameKn,
@@ -165,11 +168,11 @@ export function useStockSuggest() {
       stockItemId: item.id,
       // The slab the line's quantity is in (1 for a new line), not the unit's base price.
       rate: pickRate(unit, qty),
+      ...(typeof item.category === 'string' && item.category.trim() ? { category: item.category } : {}),
     });
     forgetPrice(line.itemId);
     filledHere.current.add(line.itemId);
     if (typed) {
-      shop.setLineQty(index, typed);
       remember(line.itemId, { qtyByHand: true });
     } else if (line.qty > 0 && line.qty !== 1) remember(line.itemId, { qtyByHand: true });
     handRate.current.delete(line.itemId);
@@ -344,6 +347,8 @@ export function useStockSuggest() {
       unit: unit.code,
       stockItemId: line.stockItemId,
       rate: mine ? line.rate : pickRate(unit, line.qty > 0 ? line.qty : 1),
+      // The same item, so the same category: kept, and the line stays where it is.
+      ...(line.category ? { category: line.category } : {}),
     });
     setBounds((b) => ({ ...b, [line.itemId]: { min: unit.min, max: unit.max } }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));

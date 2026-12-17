@@ -4,7 +4,7 @@ import {
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  lineHasSomething,
+  lineHasSomething, groupLineByCategory,
   DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, emptyDraft, isDraftEmpty, makeT,
   nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, mergeStockTicks,
   coldStart, acceptStockToken, tokenState,
@@ -15,7 +15,7 @@ import {
 
 /** What a stock suggestion fills a line with. */
 /** A line filled from stock, or -- with no stockItemId -- a typed name stock does not know, in NOS. */
-export type StockPick = { nameEn: string; nameKn: string; unit: string; stockItemId?: string; rate: number };
+export type StockPick = { nameEn: string; nameKn: string; unit: string; stockItemId?: string; rate: number; category?: string };
 import {
   ApiError, api, checkStoredPin, onLink, forgetPin, getBaseUrl, getToken, loadPerson, loadStoredConfig,
   markStockSignOut, rememberPin, savePerson, saveStockToken, setServerUrl, setToken,
@@ -1311,7 +1311,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
        * item, and what is in the box now is something else. The rate stays -- it is the
        * shopkeeper's to change, and clearing it would be a surprise.
        */
-      const { unit: _unit, stockItemId: _stock, ...plain } = existing;
+      const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;
       const base = existing.stockItemId ? { ...plain, nameEn: '' } : existing;
       // Typing something makes typing the line's last-used way, so that is what prints.
       next[index] = name.trim() ? { ...base, nameKn: name, lastMode: 'text' } : { ...base, nameKn: name };
@@ -1402,20 +1402,33 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * An item picked from the stock app's suggestions: both names, the unit and stock's price.
    * Typing over the name afterwards lets go of the pick -- see setLineName.
    */
+  /*
+   * A stock item brings its category, and the line then goes beside the others of that category
+   * (groupLineByCategory): moved only when its category is new to it, so a unit change or the same
+   * item again never moves it. A pick with no stock id (NOS) drops the category, and never moves.
+   * Callers do anything else they do to this line BY INDEX before this, never after: once moved,
+   * the index is another line's (useStockSuggest's pick sets a typed quantity first).
+   */
   const pickStockItem = useCallback((index: number, pick: StockPick) => {
-    updateLine(index, (l) => {
-      const { stockItemId: _old, ...rest } = l;
-      return {
+    setCart((prev) => {
+      const l = prev[index];
+      if (!l) return prev;
+      const { stockItemId: _old, category: before, ...rest } = l;
+      const category = pick.stockItemId && pick.category ? pick.category.trim() : '';
+      const next = [...prev];
+      next[index] = {
         ...rest,
         nameEn: pick.nameEn,
         nameKn: pick.nameKn,
         unit: pick.unit,
         ...(pick.stockItemId ? { stockItemId: pick.stockItemId } : {}),
+        ...(category ? { category } : {}),
         rate: pick.rate,
         lastMode: 'text',
       };
+      return groupLineByCategory(next, index, before);
     });
-  }, [updateLine]);
+  }, []);
 
   /** An empty line at the foot of the slip, so there is always somewhere to write next. */
   const addBlankLine = useCallback(() => {

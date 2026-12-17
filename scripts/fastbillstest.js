@@ -814,8 +814,61 @@ function build111() {
   check('previewed as a bill: who, lines, total', asBill.customer.name === 'Ravi' && asBill.lines.length === 2 && asBill.total === 182);
 }
 
+/* Build 114: the bill's lines kept grouped by stock category, the shop's asking. */
+function build114() {
+  console.log('\nBuild 114: lines grouped by category');
+  const L = (itemId, category, nameKn = itemId) => ({ itemId, nameKn, nameEn: '', qty: 1, rate: 0, ...(category === undefined ? {} : { category }) });
+  const ids = (lines) => lines.map((l) => l.itemId);
+  const blank = L('blank', undefined, '');
+  // The owner's example: Star, Bingo, Bingo md, then Siddu from Star's category.
+  const owner = [L('Star', 'Chocolate'), L('Bingo', 'Chips'), L('Bingo md', 'Chips'), L('Siddu', 'Chocolate'), blank];
+  eq('Star, Bingo, Bingo md, Siddu -> Star, Siddu, Bingo, Bingo md (blank line last)',
+    ids(shared.groupLineByCategory(owner, 3)), ['Star', 'Siddu', 'Bingo', 'Bingo md', 'blank']);
+  eq('Bingo md joining Bingo stays where it is', ids(shared.groupLineByCategory(owner.slice(0, 3), 2)), ['Star', 'Bingo', 'Bingo md']);
+  const first = [L('Star', 'Chocolate')];
+  check('the first of its category stays put, the same array', shared.groupLineByCategory(first, 0) === first);
+  const lone = [L('Star', 'Chocolate'), L('Oil', 'Oil'), blank];
+  check('a category no other line has: nothing moves', shared.groupLineByCategory(lone, 1) === lone);
+  // Lines with no category never move and keep their places.
+  const mixed = [L('Star', 'Chocolate'), L('typed rice'), L('ink', undefined, ''), L('Bingo', 'Chips'), L('Siddu', 'Chocolate'), blank];
+  eq('uncategorised lines between keep their places; Siddu goes right after Star',
+    ids(shared.groupLineByCategory(mixed, 4)), ['Star', 'Siddu', 'typed rice', 'ink', 'Bingo', 'blank']);
+  const noCat = [L('Star', 'Chocolate'), L('Bingo', 'Chips'), L('free')];
+  check('a line with no category never moves', shared.groupLineByCategory(noCat, 2) === noCat);
+  check('nor does the blank foot line', shared.groupLineByCategory(owner, 4) === owner);
+  eq('case and spaces do not matter', ids(shared.groupLineByCategory([L('Star', 'Chocolate'), L('Bingo', 'Chips'), L('Siddu', '  chocolate ')], 2)), ['Star', 'Siddu', 'Bingo']);
+  // Joins the LAST of its category, after the whole group.
+  eq('after the last line of the group', ids(shared.groupLineByCategory([L('a', 'X'), L('b', 'X'), L('c', 'Y'), L('d', 'X')], 3)), ['a', 'b', 'd', 'c']);
+  // A line above its group moves down to after it.
+  eq('a line above its group moves down after the group', ids(shared.groupLineByCategory([L('a', 'Y'), L('b', 'X'), L('c', 'Y'), L('d')], 0)), ['b', 'c', 'a', 'd']);
+  // Re-pick: Star re-picked as an item of Chips moves to the Chips group.
+  const repick = [L('Star', 'Chips'), L('Siddu', 'Chocolate'), L('Bingo', 'Chips'), L('Bingo md', 'Chips'), blank];
+  eq('re-picked into another category: moved by the same rule', ids(shared.groupLineByCategory(repick, 0, 'Chocolate')), ['Siddu', 'Bingo', 'Bingo md', 'Star', 'blank']);
+  const same = [L('Star', 'Chocolate'), L('Siddu', 'Chocolate'), L('Bingo', 'Chips')];
+  check('the same category again (a unit change, the same item): nothing moves', shared.groupLineByCategory(same, 0, 'chocolate') === same);
+  check('an index past the end changes nothing', shared.groupLineByCategory(same, 9) === same);
+  eq('categoryKey tidies', [shared.categoryKey('  Big  Chips '), shared.categoryKey(undefined), shared.categoryKey('')], ['big chips', '', '']);
+
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
+    const src = rd(f);
+    check(f + ': a pick keeps the category and groups the line', src.includes('return groupLineByCategory(next, index, before);') && src.includes('...(category ? { category } : {}),'));
+    check(f + ': typing over a picked line drops its category', src.includes('const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;'));
+  }
+  for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
+    const src = rd(f);
+    check(f + ': the typed quantity goes on by index before the pick can move the line',
+      src.indexOf('if (typed) shop.setLineQty(index, typed);') >= 0 && src.indexOf('if (typed) shop.setLineQty(index, typed);') < src.indexOf('shop.pickStockItem(index, {\n      nameEn: item.nameEn,'));
+    check(f + ': the item\'s category comes with the pick, and a unit change keeps it',
+      src.includes("{ category: item.category }") && src.includes('...(line.category ? { category: line.category } : {}),'));
+  }
+  check('tablet: "the newest line" waits for the blank one', rd('mobile/src/screens/BillScreen.tsx').includes("if (wanted.id === '' && newest && lineHasSomething(newest)) return;"));
+  check('web: the same', rd('client/src/pages/BillPage.tsx').includes("if (wanted === '' && newest && lineHasSomething(newest)) return;"));
+}
+
 async function main() {
   offlineFlag();
+  build114();
   build111();
   build110();
   timeline();
@@ -920,6 +973,16 @@ async function main() {
     eq('and has two bills', owed.billCount, 2);
     const other = await call('/bills', 'POST', { ...body, clientId: 'draft_other' });
     eq('a different clientId is a different bill', other.status === 201 && other.body.no !== first.body.no, true);
+    console.log('\nA picked line keeps its stock category (build 114)');
+    const cat = (await call('/bills', 'POST', { lines: [
+      { itemId: 's', nameEn: 'Star', qty: 1, rate: 10, unit: 'pc', stockItemId: 'st1', category: 'Chocolate' },
+      { itemId: 'f', nameKn: 'free', qty: 1, rate: 5, category: 'Stray' },
+      { itemId: 'o', nameKn: 'old', qty: 1, rate: 5 },
+    ] })).body;
+    eq('saved beside its stock id; never on a line without one; absent on an old-style line',
+      cat.lines.map((l) => l.category), ['Chocolate', undefined, undefined]);
+    const catBack = (await call('/bills/' + cat.no)).body;
+    eq('and read back with the bill, lines in the order sent', (catBack.bill || catBack).lines.map((l) => l.itemId + ':' + (l.category || '')), ['s:Chocolate', 'f:', 'o:']);
     const none = await call('/bills', 'POST', { lines: [{ itemId: 'a', qty: 1, rate: 1 }] });
     eq('no clientId saves as it always did', none.status, 201);
     eq('the clientId is kept on the bill', first.body.clientId, 'draft_abc');

@@ -187,6 +187,13 @@ which redraws (`setCalcBeat`), so the top line and C never read a stale state.
 **Build 113:** every label (customer QR, barcode) is its height plus `LABEL_GAP_MM` (1 mm) of blank
 paper, so a run of labels lands one per sticker. The label's content still fits the height typed.
 
+**Next build: lines grouped by category** (the shop's asking). A picked or scanned stock item puts
+its `category` on the line (`BillLine.category`, saved only beside a `stockItemId`); `pickStockItem`
+in both `useShop.tsx` then moves the line to just after the last other line of that category
+(`groupLineByCategory` in `stock.ts`), only when the category is new to the line. Uncategorised
+lines never move; typing over, NOS and handwriting drop it. Anything a caller does to the line by
+index goes BEFORE `pickStockItem` (pick sets a typed quantity first); after it, by itemId only.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

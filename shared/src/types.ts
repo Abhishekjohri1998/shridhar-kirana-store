@@ -88,6 +88,12 @@ export type BillLine = {
   /** The stock app's id for the item picked, so stock can match the line exactly. */
   stockItemId?: string;
   /**
+   * The stock category of the item picked ("Biscuits"), copied in with it. The bill keeps lines
+   * of one category together (groupLineByCategory). Only on a line with a stockItemId; absent on
+   * lines typed freely, written by hand, and every bill from before this existed.
+   */
+  category?: string;
+  /**
    * Left off the printed slip, the WhatsApp text and the shared picture, at the shop's asking --
    * but still sold: it counts in the total, in the customer's balance and in stock. Absent on
    * every line written before this existed, which prints as before.

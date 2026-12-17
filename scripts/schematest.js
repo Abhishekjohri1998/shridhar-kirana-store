@@ -112,6 +112,12 @@ function billDoc(lines) {
     { itemId: 'akki', nameKn: 'ಅಕ್ಕಿ', nameEn: 'Rice', qty: 2, rate: 50 },
   ]));
   check('a line with typed names is still valid', !typed.validateSync());
+  const picked = new Bill(billDoc([
+    { itemId: 's', nameKn: '', nameEn: 'Star', qty: 1, rate: 10, unit: 'pc', stockItemId: 'st1', category: 'Chocolate' },
+  ]));
+  check('a picked line with its stock category is valid', !picked.validateSync());
+  check('and keeps the category', picked.lines[0].category === 'Chocolate', JSON.stringify(picked.lines[0].category));
+  check('a line without one reads as none, not ""', typed.lines[0].category === undefined, JSON.stringify(typed.lines[0].category));
 
   // The carried-balance fields. Both optional on purpose: every bill already in Atlas predates
   // them, and `required: true` with a default is the exact pairing that once made every print

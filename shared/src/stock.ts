@@ -173,3 +173,38 @@ export function categoryHeads(items: readonly { category?: unknown }[]): (string
     return name;
   });
 }
+
+/** A line's category as compared: trimmed, spaces tidied, case ignored; '' when it has none. */
+export function categoryKey(category: string | null | undefined): string {
+  return typeof category === 'string' ? category.replace(/\s+/g, ' ').trim().toLocaleLowerCase() : '';
+}
+
+/**
+ * The bill kept grouped by stock category (the shop's asking): Star, Bingo, Bingo md, then Siddu
+ * picked from Star's category reads Star, Siddu, Bingo, Bingo md.
+ *
+ * The line at `index` has just been given its category (`before` is the one it had, if any). When
+ * that category is new to the line and some OTHER line already has it, the line moves to just
+ * after the last of those; when no other line has it, or the category did not change (a unit
+ * changed, the same item picked again), or the line has none, nothing moves. Lines without a
+ * category never move and keep their places. A new array only when something moved, else
+ * `lines` itself. Categories are told apart ignoring case and spaces at the ends.
+ */
+export function groupLineByCategory<L extends { category?: string }>(
+  lines: readonly L[], index: number, before?: string,
+): L[] {
+  const line = lines[index];
+  const key = line ? categoryKey(line.category) : '';
+  if (!line || !key || key === categoryKey(before)) return lines as L[];
+  let last = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (i !== index && categoryKey(lines[i]!.category) === key) last = i;
+  }
+  if (last < 0) return lines as L[];
+  // Where it goes, counted once the line itself is out of the list.
+  const to = last < index ? last + 1 : last;
+  if (to === index) return lines as L[];
+  const rest = lines.filter((_, i) => i !== index);
+  rest.splice(to, 0, line);
+  return rest;
+}

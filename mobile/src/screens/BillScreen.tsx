@@ -766,11 +766,15 @@ export function BillScreen() {
     if (!wanted) return;
     // '' means "whichever line is newest", which is the one the typing brought into being. If
     // that is still the line that asked, nothing was added yet and there is nowhere to go.
-    const target = wanted.id === '' ? shop.cart[shop.cart.length - 1]?.itemId : wanted.id;
+    const newest = shop.cart[shop.cart.length - 1];
+    const target = wanted.id === '' ? newest?.itemId : wanted.id;
     if (!target || (wanted.from !== '' && target === wanted.from)) {
       wantFocus.current = null;
       return;
     }
+    // The newest line is the blank one only once it is there: a pick can move its line up beside
+    // its category (groupLineByCategory), leaving a filled line last for a render. Wait for the blank.
+    if (wanted.id === '' && newest && lineHasSomething(newest)) return;
     if (wanted.kind === 'name') {
       setWriting((w) => (w[target] === false ? w : { ...w, [target]: false }));
     }
