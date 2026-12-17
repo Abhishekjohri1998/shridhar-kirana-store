@@ -201,6 +201,13 @@ export function labelDots(mm: unknown): number {
   const ok = Number.isFinite(n) && n >= 12 && n <= 100 ? n : LABEL_DEFAULT_MM;
   return Math.round(ok * LABEL_DOTS_PER_MM);
 }
+/**
+ * Blank paper after every label (build 113): the gap between stickers on the shop's roll. Printed
+ * as part of each label, so ten labels in a row each start on their own sticker instead of creeping.
+ */
+export const LABEL_GAP_MM = 1;
+const LABEL_GAP_DOTS = Math.round(LABEL_GAP_MM * LABEL_DOTS_PER_MM);
+
 /** The millimetres box read back: a number 12 to 100, else the usual inch. */
 export function readLabelMm(raw: unknown): number {
   const n = Number(raw);
@@ -481,6 +488,7 @@ export function buildCustomerCard(
   // and nothing else -- no shop name, no footer.
   const lang = receiptLangOf(settings);
   const width = Math.min(paperProfile(settings.paper).dots, 400);
+  // The sticker itself, then the gap to the next one (build 113).
   const height = labelDots(heightMm);
   const bits = qrBits(customerQrText(customer.id));
   const quiet = 2;
@@ -490,7 +498,7 @@ export function buildCustomerCard(
   if (customer.phone) side.push({ text: customer.phone, size: 22, bold: false });
   return {
     width,
-    height,
+    height: height + LABEL_GAP_DOTS,
     rows: [
       { t: 'space', h: Math.max(0, Math.floor((height - block) / 2)) },
       { t: 'qr', bits, dot, quiet, side },
@@ -517,7 +525,8 @@ export function buildBarcodeLabel(
   // What is left after the digits' line (27) and a hair of margin goes to the bars.
   rows.push({ t: 'bars', modules: label.modules, module, h: Math.max(24, height - used - 27 - 4) });
   rows.push({ t: 'center', text: label.code, size: 18 });
-  return { width, height, rows };
+  // The sticker, then the gap to the next one (build 113).
+  return { width, height: height + LABEL_GAP_DOTS, rows };
 }
 
 /** The file a shared customer card is saved as. */

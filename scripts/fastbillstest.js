@@ -645,15 +645,16 @@ function build105() {
   const qrRow = card.rows.find((r) => r.t === 'qr');
   check('the card carries the code', qrRow && qrRow.bits.join('') === bits.join(''));
   // Build 107: a 2 x 1 inch sticker -- the code, the name and the number, nothing else.
-  eq('the label is one inch tall', card.height, 200);
+  eq('the label is one inch tall, then 1 mm of gap (build 113)', card.height, 208);
   check('the code fits its height', qrRow && (qrRow.bits.length + 2 * qrRow.quiet) * qrRow.dot <= 200, qrRow && String(qrRow.dot));
   eq('beside it: the name and the phone', qrRow && qrRow.side.map((s) => s.text), ['Ramesh', '9886012345']);
   check('no shop name, no footer', card.rows.every((r) => r.t === 'space' || r.t === 'qr'));
-  eq('a taller sticker when asked', shared.buildCustomerCard({ id: 'p9', name: 'R' }, { paper: '58mm' }, 40).height, 320);
+  eq('a taller sticker when asked, gap included', shared.buildCustomerCard({ id: 'p9', name: 'R' }, { paper: '58mm' }, 40).height, 328);
   eq('a silly height is the usual inch', shared.labelDots('abc'), 200);
   const bl = shared.buildBarcodeLabel({ code: '8901725010218', modules: '101'.repeat(31) + '10', title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, 25);
   eq('a barcode label: name, price, bars, digits', bl.rows.map((r) => (r.t === 'center' ? r.text : r.t)), ['space', 'Players', 'Max price Rs 110 / Packet', 'bars', '8901725010218']);
-  eq('one inch tall too', bl.height, 200);
+  eq('one inch tall too, then the gap', bl.height, 208);
+  eq('the gap is 1 mm', shared.LABEL_GAP_MM, 1);
   check('the bars take what the words leave', bl.rows[3].h === 200 - 2 - 30 - 30 - 27 - 4, String(bl.rows[3].h));
   eq('a label is never the printer\'s own text', shared.canPrintAsText(bl), false);
   const exact = shared.encodeRasterEscPos(new Uint8Array(48 * 200), 384, 200, 'fast', true);

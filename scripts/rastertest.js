@@ -416,7 +416,12 @@ for (const [label, patch] of [['a QR card on 58mm', { paper: '58mm' }], ['a QR c
   const sameSize = web.width === phone.width && web.height === phone.height;
   check(label + ': same size', sameSize, web.width + 'x' + web.height + ' vs ' + phone.width + 'x' + phone.height);
   if (sameSize) check(label + ': same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
-  check(label + ': exactly one inch of dots tall (build 107)', web.height === 200, String(web.height));
+  check(label + ': one inch of label and 1 mm of gap (builds 107, 113)', web.height === 208, String(web.height));
+  {
+    const bpr = Math.ceil(web.width / 8);
+    const gapInk = Buffer.from(web.bits).subarray(200 * bpr).some((b) => b !== 0);
+    check(label + ': the gap is blank paper', !gapInk);
+  }
 }
 {
   // A barcode sticker: same dots on both, exactly its height, and bars where the modules are.
@@ -424,7 +429,8 @@ for (const [label, patch] of [['a QR card on 58mm', { paper: '58mm' }], ['a QR c
   const doc = shared.buildBarcodeLabel({ code: '8901725010218', modules, title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, 25);
   const web = webRasterize(doc);
   const phone = phoneRasterize(doc);
-  check('a barcode label: same size, one inch tall', web.width === phone.width && web.height === phone.height && web.height === 200, web.width + 'x' + web.height);
+  check('a barcode label: same size, one inch and the 1 mm gap', web.width === phone.width && web.height === phone.height && web.height === 208, web.width + 'x' + web.height);
+  check('a barcode label: the gap is blank paper', !Buffer.from(web.bits).subarray(200 * Math.ceil(web.width / 8)).some((b) => b !== 0));
   check('a barcode label: same dots', Buffer.compare(Buffer.from(web.bits), Buffer.from(phone.bits)) === 0);
   const bars = doc.rows.find((r) => r.t === 'bars');
   const x0 = Math.round((doc.width - modules.length * bars.module) / 2);

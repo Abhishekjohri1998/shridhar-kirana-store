@@ -184,6 +184,9 @@ says a negative balance as an advance (`pay.advanceAmt`).
 a tab switch and a restart, and AC then took nothing off. The typed item changes through `setLive`,
 which redraws (`setCalcBeat`), so the top line and C never read a stale state.
 
+**Build 113:** every label (customer QR, barcode) is its height plus `LABEL_GAP_MM` (1 mm) of blank
+paper, so a run of labels lands one per sticker. The label's content still fits the height typed.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a
