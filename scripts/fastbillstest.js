@@ -942,7 +942,36 @@ function build115() {
   check('pdf: a narrower table', typeof shared.PDF_TABLE_W === 'number' && shared.PDF_TABLE_W < 595 - 72);
 }
 
+function build116() {
+  console.log('\nBuild 116');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  const app = JSON.parse(rd('mobile/app.json'));
+  const x = app.expo.extra;
+  // Some public wifi cuts any connection naming sslip.io: the bare number, stock in its folder.
+  eq('ships the bare number', x.serverUrl, 'https://3.111.82.220');
+  eq('stock is its /stock folder', x.stockUrl, 'https://3.111.82.220/stock');
+  check('the old addresses are retired', x.retiredServerUrls.includes('https://3.111.82.220.sslip.io') && x.retiredStockUrls.includes('https://stock.3.111.82.220.sslip.io'));
+  eq('a saved old address moves', shared.movedAddress('https://3.111.82.220.sslip.io', x.retiredServerUrls, x.serverUrl), 'https://3.111.82.220');
+  eq('... whatever its case or slash', shared.movedAddress('HTTPS://3.111.82.220.SSLIP.IO/', x.retiredServerUrls, x.serverUrl), 'https://3.111.82.220');
+  eq('a saved old stock address moves', shared.movedAddress('https://stock.3.111.82.220.sslip.io', x.retiredStockUrls, x.stockUrl), 'https://3.111.82.220/stock');
+  eq('an address of their own stays', shared.movedAddress('http://192.168.1.5:4000', x.retiredServerUrls, x.serverUrl), null);
+  eq('nothing saved: nothing to move', shared.movedAddress(null, x.retiredServerUrls, x.serverUrl), null);
+  eq('no retired list: nothing moves', shared.movedAddress('https://3.111.82.220.sslip.io', undefined, x.serverUrl), null);
+  const api = rd('mobile/src/lib/api.ts');
+  check('the server address moves once per device', api.includes('if (!pairs[2]?.[1]) {') && api.includes("await AsyncStorage.setItem(SERVER_MOVED_KEY, '1');"));
+  const scr = rd('mobile/src/screens/StockScreen.tsx');
+  check('the stock address moves once per device', scr.includes('savedStockUrl().catch(() => null),') && scr.includes("await AsyncStorage.setItem(STOCK_MOVED_KEY, '1');"));
+  // Settings opens stock pages inside the folder.
+  eq('a stock page in the folder', shared.stockPagePath('https://3.111.82.220/stock', '/admin/places'), '/stock/admin/places');
+  eq('... with a trailing slash too', shared.stockPagePath('https://3.111.82.220/stock/', '/admin/places'), '/stock/admin/places');
+  eq('no folder: the page as it is', shared.stockPagePath('https://stock.3.111.82.220.sslip.io', '/admin/places'), '/admin/places');
+  eq('no address: the page as it is', shared.stockPagePath('', '/admin'), '/admin');
+  check('both page jumps use the folder', (scr.match(/goTo\(stockPagePath\(urlRef\.current \?\? '', /g) || []).length === 2 && !/goTo\((path|pending)\)/.test(scr));
+  eq('the address typed on the sign-in screen', shared.normaliseServerUrl('3.111.82.220'), 'https://3.111.82.220');
+}
+
 async function main() {
+  build116();
   build115();
   offlineFlag();
   build114();

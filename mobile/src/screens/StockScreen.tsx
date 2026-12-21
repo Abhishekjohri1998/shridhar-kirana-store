@@ -15,7 +15,7 @@ import { usePrint } from '../lib/usePrint';
 import { checkLabel, type BarcodeLabel } from '../print/labels';
 import { onOpenStock, takePendingStockPath } from '../lib/stockNav';
 import {
-  HEALTH_PROBE_EVERY_MS, HEALTH_PROBE_TIMEOUT_MS, healthUrl, reconnectDelayMs, reloadTarget, stockFirstLoad,
+  HEALTH_PROBE_EVERY_MS, HEALTH_PROBE_TIMEOUT_MS, healthUrl, movedAddress, reconnectDelayMs, reloadTarget, stockFirstLoad, stockPagePath,
 } from '@shridhar/shared';
 import { C, R, TYPE } from '../theme';
 
@@ -44,6 +44,8 @@ true;
 `;
 
 const STOCK_KEY = 'shridhar.stockUrl';
+/** Set once the build-116 address move has been asked (`movedAddress`). */
+const STOCK_MOVED_KEY = 'shridhar.stockMoved';
 
 /*
  * After a shop-PIN sign-in the app has no stock session of its own, and the stock site's sign-in
@@ -74,6 +76,18 @@ true;
 function shippedStockUrl(): string {
   const extra = (Constants.expoConfig?.extra ?? {}) as { stockUrl?: string };
   return extra.stockUrl ?? '';
+}
+
+/** The saved stock address; once per device (build 116), one an earlier build shipped moves to today's. */
+async function savedStockUrl(): Promise<string | null> {
+  const pairs = await AsyncStorage.multiGet([STOCK_KEY, STOCK_MOVED_KEY]);
+  const saved = pairs[0]?.[1] ?? null;
+  if (pairs[1]?.[1]) return saved;
+  const extra = (Constants.expoConfig?.extra ?? {}) as { retiredStockUrls?: unknown };
+  const moved = movedAddress(saved, extra.retiredStockUrls, shippedStockUrl());
+  if (moved) await AsyncStorage.setItem(STOCK_KEY, moved);
+  await AsyncStorage.setItem(STOCK_MOVED_KEY, '1');
+  return moved ?? saved;
 }
 
 /*
@@ -380,7 +394,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
     let alive = true;
     const token = shop.stockToken;
     void Promise.all([
-      AsyncStorage.getItem(STOCK_KEY).catch(() => null),
+      savedStockUrl().catch(() => null),
       stockSignOutPending(),
     ]).then(([saved, pending]) => {
       if (!alive) return;
@@ -629,7 +643,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
   useEffect(() => onOpenStock((path) => {
     if (!loadedOnce.current) return; // taken on the first load below
     takePendingStockPath();
-    web.current?.injectJavaScript(goTo(path));
+    web.current?.injectJavaScript(goTo(stockPagePath(urlRef.current ?? '', path)));
   }), []);
 
   const saveAddress = async () => {
@@ -708,7 +722,7 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
           if (!failedThisLoad.current) {
             loadedOnce.current = true;
             const pending = takePendingStockPath();
-            if (pending) web.current?.injectJavaScript(goTo(pending));
+            if (pending) web.current?.injectJavaScript(goTo(stockPagePath(urlRef.current ?? '', pending)));
           }
           setLoading(false);
           if (!failedThisLoad.current) {

@@ -14,7 +14,7 @@
     "newArchEnabled": false,
     "android": {
       "package": "com.shridhar.billing",
-      "versionCode": 115,
+      "versionCode": 116,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0d6847"
@@ -32,9 +32,12 @@
     },
     "extra": {
       "//serverUrl": "The address this build ships knowing. Filled in once the server is live; a device that has been pointed elsewhere keeps its own setting.",
-      "serverUrl": "https://3.111.82.220.sslip.io",
+      "serverUrl": "https://3.111.82.220",
       "//stockUrl": "The stock website the Stock switch opens. A separate program on its own server; none of its code is in this app.",
-      "stockUrl": "https://stock.3.111.82.220.sslip.io",
+      "stockUrl": "https://3.111.82.220/stock",
+      "//retired": "Addresses earlier builds shipped (to 115). Some public wifi cuts any connection naming sslip.io, so build 116 ships the bare number; a device that saved one of these moves to the new address once, and keeps whatever is set after that.",
+      "retiredServerUrls": ["https://3.111.82.220.sslip.io"],
+      "retiredStockUrls": ["https://stock.3.111.82.220.sslip.io"],
       "eas": {
         "projectId": "ba25ec93-194e-48c4-a250-3ffaa65ae051"
       }

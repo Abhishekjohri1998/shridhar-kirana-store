@@ -237,6 +237,12 @@ are open): Caddy sends `/stock*` there unchanged and stock's server takes the pr
 tab's "Change the address" takes that; `goTo`'s root paths are pulled back into the folder by the
 stock site (`keepInsideBase`), so APK 115 works as it is.
 
+**Build 116:** ships `https://3.111.82.220` and `https://3.111.82.220/stock`. A device whose saved
+address is one an earlier build shipped (`retiredServerUrls`/`retiredStockUrls` in app.json) moves
+to the new one once (`movedAddress`; `shridhar.serverMoved`/`shridhar.stockMoved` mark it asked),
+so an address set by hand afterwards, sslip.io included, is kept. Settings' stock pages go through
+`stockPagePath` (the folder of the stock address).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

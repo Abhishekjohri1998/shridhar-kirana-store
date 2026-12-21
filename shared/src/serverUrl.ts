@@ -30,6 +30,27 @@ function isLocalHost(host: string): boolean {
   return false;
 }
 
+/**
+ * Build 116: a saved address that an earlier build shipped (`retired`, from app.json) becomes the
+ * address shipped now; anything else, null. Asked once per device, so one pointed back at an old
+ * address afterwards keeps it. Some public wifi cuts any connection naming sslip.io.
+ */
+export function movedAddress(saved: string | null | undefined, retired: unknown, shipped: string): string | null {
+  if (!saved || !shipped || !Array.isArray(retired)) return null;
+  const key = (s: string) => s.trim().replace(/\/+$/, '').toLowerCase();
+  return retired.some((r) => typeof r === 'string' && key(r) === key(saved)) ? shipped : null;
+}
+
+/**
+ * A stock page under the stock address's folder: '/admin/places' at https://x/stock is
+ * '/stock/admin/places', and stays '/admin/places' at an address with no folder. A pattern, not
+ * `new URL()`, which React Native only partly implements.
+ */
+export function stockPagePath(stockUrl: string, path: string): string {
+  const m = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(String(stockUrl ?? '').trim());
+  return (m?.[1] ?? '').replace(/\/+$/, '') + path;
+}
+
 /** Accepts "192.168.1.5:4000" as readily as a full URL, and drops a trailing slash. */
 export function normaliseServerUrl(raw: string): string {
   const typed = String(raw ?? '').trim();

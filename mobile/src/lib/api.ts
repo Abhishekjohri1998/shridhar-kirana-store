@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import {
-  LOAD_TIMEOUT_MS, SAVE_TIMEOUT_MS, normaliseServerUrl, pinDigest, type Bill, type BillLine, type Customer, type Item, type Payment,
+  LOAD_TIMEOUT_MS, SAVE_TIMEOUT_MS, movedAddress, normaliseServerUrl, pinDigest, type Bill, type BillLine, type Customer, type Item, type Payment,
   type Person, type PersonRole, type Settings, type TodaySummary,
 } from '@shridhar/shared';
 import type { LiveDraft, LiveDraftEntry, Quotation, ScanAnswer, StockItem, StockQuote, StockTicks, draftForStock } from '@shridhar/shared';
@@ -15,6 +15,8 @@ const TOKEN_KEY = 'shridhar.token';
 const PIN_KEY = 'shridhar.pin';
 const SALT_KEY = 'shridhar.salt';
 const SERVER_KEY = 'shridhar.server';
+/** Set once the build-116 address move has been asked (`movedAddress`). */
+const SERVER_MOVED_KEY = 'shridhar.serverMoved';
 /* Who signed in by their own phone and PIN, and the stock session that came with it. */
 const PERSON_KEY = 'shridhar.person';
 const STOCK_TOKEN_KEY = 'shridhar.stockToken';
@@ -80,6 +82,10 @@ export async function stockSignOutPending(): Promise<boolean> {
  */
 let baseUrl = '';
 
+function shippedExtra(): { retiredServerUrls?: unknown } {
+  return (Constants.expoConfig?.extra ?? {}) as { retiredServerUrls?: unknown };
+}
+
 /** The address this build was made for, or '' for a build made for nobody in particular. */
 export function defaultServerUrl(): string {
   const extra = Constants.expoConfig?.extra as { serverUrl?: unknown } | undefined;
@@ -99,10 +105,20 @@ export function getToken(): string | null {
 /** Read the saved address and session once at startup. */
 export async function loadStoredConfig(): Promise<{ baseUrl: string; token: string | null }> {
   try {
-    const pairs = await AsyncStorage.multiGet([SERVER_KEY, TOKEN_KEY]);
+    const pairs = await AsyncStorage.multiGet([SERVER_KEY, TOKEN_KEY, SERVER_MOVED_KEY]);
+    let saved = pairs[0]?.[1] || '';
+    if (!pairs[2]?.[1]) {
+      // Once per device (build 116): an address an earlier build shipped moves to today's.
+      const moved = movedAddress(saved, shippedExtra().retiredServerUrls, defaultServerUrl());
+      if (moved) {
+        saved = moved;
+        await AsyncStorage.setItem(SERVER_KEY, moved);
+      }
+      await AsyncStorage.setItem(SERVER_MOVED_KEY, '1');
+    }
     // A saved address beats the built-in one. Someone who has pointed this device somewhere
     // else meant it, and an app update must not drag them back.
-    baseUrl = pairs[0]?.[1] || defaultServerUrl();
+    baseUrl = saved || defaultServerUrl();
     token = pairs[1]?.[1] ?? null;
   } catch {
     // Storage unavailable. The built-in address still lets the app work; without one it asks.
