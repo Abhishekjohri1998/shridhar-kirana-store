@@ -232,8 +232,10 @@ also served at `https://3.111.82.220`: a Let's Encrypt IP certificate (`profile 
 global block, since clients send no SNI to an IP. Tablets on such wifi: Change server address ->
 `3.111.82.220`. The Caddyfile lives only on the server (backups beside it in `/etc/caddy`);
 `deploy/bootstrap.sh` OVERWRITES it, so re-add the IP block and the stock block after running it.
-The Stock tab is still `stock.3.111.82.220.sslip.io` (only ports 80/443 are open, so stock has no
-IP address of its own yet).
+Stock is the `/stock` folder of the same address (`https://3.111.82.220/stock`; only ports 80/443
+are open): Caddy sends `/stock*` there unchanged and stock's server takes the prefix off. The Stock
+tab's "Change the address" takes that; `goTo`'s root paths are pulled back into the folder by the
+stock site (`keepInsideBase`), so APK 115 works as it is.
 
 ## Rules that have cost real time before
 
