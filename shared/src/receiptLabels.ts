@@ -26,6 +26,9 @@ export type ReceiptLabels = {
   total: string;
   paid: string;
   balance: string;
+  /** Build 117, the bill's payment rows: the day's lines added up, and what is left after Paid. */
+  today: string;
+  left: string;
   /** Prefixes the bill's own note, under the totals. */
   note: string;
   /** A quotation's number, where a bill has `bill`: "Quote #3". */
@@ -62,6 +65,8 @@ export const EN_RECEIPT_LABELS: ReceiptLabels = {
   total: 'TOTAL',
   paid: 'Paid',
   balance: 'Balance',
+  today: "Today's total",
+  left: 'Remaining balance',
   note: 'Note',
   quote: 'Quote #',
   quoteTitle: 'QUOTATION',

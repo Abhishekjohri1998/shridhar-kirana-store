@@ -11,7 +11,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { money, pickLang, shortcutFor, type MsgKey } from '@shridhar/shared';
 import { Mark, SECTION_ICONS } from './src/components/Icons';
-import { onHardwareShortcut, setScanCatch, setShortcuts } from './src/lib/native';
+import { onHardwareShortcut, setBillShowing, setScanCatch, setShortcuts } from './src/lib/native';
 import { PrintGate, PrintProvider } from './src/lib/usePrint';
 import { ShopGate, ShopProvider, useKeepFresh, useShop } from './src/lib/useShop';
 import { reportInsets, useHeldInsets } from './src/lib/screenEdges';
@@ -186,6 +186,11 @@ function Shell() {
     setScanCatch(working && app === 'billing' && tab === 'bill');
   }, [working, app, tab]);
   useEffect(() => () => setScanCatch(false), []);
+  // The pen in text boxes (build 117): the Bill screen in Write mode keeps it out of them.
+  useEffect(() => {
+    setBillShowing(working && app === 'billing' && tab === 'bill');
+  }, [working, app, tab]);
+  useEffect(() => () => setBillShowing(false), []);
   // History and the Bill screen reload every 60 s while they show (the tabs stay mounted).
   useKeepFresh(working && app === 'billing' && (tab === 'bill' || tab === 'history'));
   useEffect(() => onHardwareShortcut((e) => {

@@ -260,6 +260,24 @@ so an address set by hand afterwards, sslip.io included, is kept. Settings' stoc
   (colNo/colTick/colPrice/colIcon), web `<li className="slip-sum">` with `.sum-line` on the
   `.slip-line` grid. Customer bills only (a walk-in has no old balance and pays in full); the
   footer strip / `.sum-row` are gone. `sum.grand` reads "Total", `sum.left` "Remaining balance".
+- **The receipt and PDF in the same order** when the balance prints (`showBalance`): Today's total,
+  Old bal. date, (Advance), TOTAL, Paid, Remaining balance (`paymentRows` in `doc.ts`, labels
+  `today`/`left`); the old balance is no longer a numbered table row. Unticked: TOTAL alone.
+- **No price prints "--"**, not 0 (`lineAmountText`, `NO_PRICE` in `money.ts`): receipt, PDF, link text.
+- **One spelling per unit** (`unitText` in `stock.ts`, used by `printedUnit` and the unit buttons):
+  weights small (kg, gm, 500g), litres capital L, NOS, the rest capitalised (Pkt, Box). Display
+  only; the line keeps stock's code.
+- **History names the customer** on bill and payment rows; `GET /payments` (no `customerId`) adds
+  `customerName` from the customers now.
+- **Towns renamed for everyone in them:** ✏️ on a town heading (Customers sorted by town) ->
+  `POST /customers/towns/rename {from, to}` (case and spaces ignored; only `town` changes).
+- **Quotation-only switch** is now first under Settings -> This device on the tablet.
+- **Write mode keeps the pen out of text boxes:** the catcher switched Android's handwriting on
+  for every EditText (build 76), and a stroke NEAR the price box started handwriting in it.
+  `setTextPen` (`withStylus.js` item 19) turns it off while the Bill screen shows in Write mode
+  (`setBillShowing` in App.tsx, `setBillWriting` in BillScreen, `native.ts`); a tap still opens the
+  keyboard, Type mode gives it back. Native: needs the APK.
+- **PDF:** items 16 pt, the table 404 pt wide with qty/rate/price nearer the name.
 
 ## Rules that have cost real time before
 

@@ -973,6 +973,29 @@ function build117() {
   console.log('\nBuild 117');
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
 
+  // The receipt ends like the bill screen's list: the shop's case, owed 290 since 1 Dec.
+  const owes = {
+    no: 7, at: '2026-12-21T10:00:00', lines: [{ itemId: 'a', nameEn: 'Baba', nameKn: '', qty: 1, rate: 31166.05 }],
+    total: 31166.05, paid: 31000, balance: 456.05, showBalance: true,
+    previousBalance: 290, previousBalanceAt: '2026-12-01T10:00:00',
+    customer: { id: 'p9000000099', name: 'Abhishek', phone: '9000000099' },
+  };
+  const slip = shared.buildReceipt(owes, { ...shared.DEFAULT_SETTINGS, shopName: 'Shridhar' });
+  const said = slip.rows.filter((r) => r.t === 'kv').map((r) => r.left + '|' + r.right);
+  const from = said.indexOf("Today's total|31166.05");
+  eq('receipt: the payment rows in the screen\'s order', said.slice(from, from + 5),
+    ["Today's total|31166.05", 'Old bal. 01/12/26|290', 'TOTAL|31456.05', 'Paid|31000', 'Remaining balance|456.05']);
+  const kn = shared.buildReceipt(owes, { ...shared.DEFAULT_SETTINGS, shopName: 'Shridhar' }, shared.receiptLabelsFor('kn'));
+  check('receipt: and in Kannada', kn.rows.some((r) => r.t === 'kv' && r.left === 'ಇಂದಿನ ಒಟ್ಟು')
+    && kn.rows.some((r) => r.t === 'kv' && r.left === 'ಉಳಿದ ಬಾಕಿ' && r.right === '456.05'));
+  const cash = shared.buildReceipt({ ...owes, showBalance: false }, { ...shared.DEFAULT_SETTINGS, shopName: 'Shridhar' });
+  eq('receipt: unticked, TOTAL alone as before', cash.rows.filter((r) => r.t === 'kv' && /total|Paid|Remaining|Old/i.test(r.left)).map((r) => r.left + '|' + r.right),
+    ['TOTAL|31166.05']);
+  const ahead = shared.buildReceipt({ ...owes, previousBalance: -100, advance: 100, paid: 31000, balance: 66.05 }, { ...shared.DEFAULT_SETTINGS, shopName: 'Shridhar' });
+  const aheadSaid = ahead.rows.filter((r) => r.t === 'kv').map((r) => r.left + '|' + r.right);
+  check('receipt: an advance is a payment row, taken off TOTAL', aheadSaid.includes('Advance|-100') && aheadSaid.includes('TOTAL|31066.05')
+    && !ahead.rows.some((r) => r.t === 'item' && r.name === 'Advance'), aheadSaid.join());
+
   // Group by: the whole bill, as the shop's tablet had it (live stock categories, 21 Dec).
   const L = (n, category) => ({ itemId: n, nameEn: n, ...(category ? { category } : {}) });
   const names = (ls) => ls.map((l) => l.itemId);
@@ -1031,6 +1054,52 @@ function build117() {
     const order = ["t('sum.today')", "t('sum.old')", "t('sum.grand')", "t('sum.paid')", "t('sum.left')"].map((k) => (from = src.indexOf(k, from)));
     check(n + ': today, old balance, total, paid, remaining, in that order', order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), JSON.stringify(order));
   }
+  build117b();
+}
+
+/* The rest of the shop's list of 21 Dec. */
+function build117b() {
+  const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+  // A line with no price says "--", not 0.
+  check('no price: "--"', shared.lineAmountText(2, 0) === '--' && shared.lineAmountText(2, 12.5) === '25', shared.lineAmountText(2, 0));
+  const doc = shared.buildReceipt({
+    no: 9, at: '2026-12-21T10:00:00.000Z', total: 100, paid: 100, balance: 0, showBalance: false,
+    lines: [
+      { itemId: 'a', nameKn: 'Sugar', nameEn: 'Sugar', qty: 1, rate: 0, unit: 'Kg' },
+      { itemId: 'b', nameKn: 'Dal', nameEn: 'Dal', qty: 2, rate: 50, unit: 'kg' },
+    ],
+  }, { ...shared.DEFAULT_SETTINGS });
+  const items = doc.rows.filter((r) => r.t === 'item' && r.no !== shared.EN_RECEIPT_LABELS.no);
+  const said = JSON.stringify(items);
+  check('receipt: the line with no price prints "--"', items[0] && items[0].amount === '--', said);
+  check('receipt: Kg and kg print the same', !said.includes('Kg') && (said.match(/kg/g) || []).length >= 2, said);
+  check('pdf and shared text use it too', rd('shared/src/billPdf.ts').includes('lineAmountText(line.qty, line.rate)') && rd('shared/src/link.ts').includes('lineAmountText(l.qty, l.rate)'));
+  // One spelling per unit.
+  const u = shared.unitText;
+  const cases = [['Kg', 'kg'], ['KG', 'kg'], ['kg', 'kg'], ['500G', '500g'], ['Gm', 'gm'], ['ML', 'ml'], ['ltr', 'Ltr'], ['L', 'L'],
+    ['1l', '1L'], ['pkt', 'Pkt'], ['PKT', 'Pkt'], ['box', 'Box'], ['BAG', 'Bag'], ['nos', 'NOS'], ['NOS', 'NOS'], ['', ''], [undefined, '']];
+  for (const [a, b] of cases) check('unit ' + JSON.stringify(a) + ' shows as ' + b, u(a) === b, u(a));
+  check('printedUnit spells it one way', shared.printedUnit({ unit: 'Kg', qty: 1 }) === 'kg' && shared.printedUnit({ qty: 2 }) === 'NOS');
+  check('the unit buttons show the one spelling', rd('mobile/src/screens/BillScreen.tsx').includes("{(unitText(line.unit) || FALLBACK_UNIT) + ' ▾'}") && rd('client/src/pages/BillPage.tsx').includes('{unitText(line.unit) || FALLBACK_UNIT} ▾'));
+  // History names the customer.
+  const routes = rd('server/src/routes.ts');
+  check('payments list carries the customer name', routes.includes('customerName: names.get(p.customerId)'));
+  for (const p of ['mobile/src/screens/HistoryScreen.tsx', 'client/src/pages/HistoryPage.tsx']) {
+    const s = rd(p);
+    check(p + ': bills and payments name the customer', s.includes("(bill.customer?.name ? ' · ' + bill.customer.name : '')") && /pay\.customerName \? ' · ' \+ (row\.)?pay\.customerName/.test(s));
+  }
+  // Towns renamed for everyone in them.
+  check('server: rename a town', routes.includes("api.post('/customers/towns/rename'"));
+  for (const p of ['mobile/src/screens/CustomersScreen.tsx', 'client/src/pages/CustomersPage.tsx']) check(p + ': town headings rename', rd(p).includes('api.renameTown(townEdit.from, townEdit.to.trim())'));
+  // Quotation-only switch first in This device.
+  const set = rd('mobile/src/screens/SettingsScreen.tsx');
+  check('tablet: quotation switch is the first thing under This device', set.indexOf('<QuoteOnlySwitch />') > set.indexOf("<SectionTitle>{t('set.deviceSection')}</SectionTitle>") && set.indexOf('<QuoteOnlySwitch />') < set.indexOf('{shop.serverUrl}</Text>'));
+  // The pen stays out of text boxes in Write mode.
+  const plugin = rd('mobile/plugins/withStylus.js');
+  check('native: setTextPen, and the layout pass follows it', plugin.includes('@ReactMethod fun setTextPen(on: Boolean)') && plugin.includes('val want = ShridharNativeModule.textPen'));
+  check('bill: Write mode switches it off', rd('mobile/src/screens/BillScreen.tsx').includes("setBillWriting(newLines === 'ink')") && rd('mobile/App.tsx').includes("setBillShowing(working && app === 'billing' && tab === 'bill')"));
+  // PDF items bigger and closer.
+  check('pdf: items 16 pt in a narrower table', shared.PDF_TABLE_W === 404 && rd('shared/src/billPdf.ts').includes('const ITEM_SIZE = 16;'));
 }
 
 async function main() {

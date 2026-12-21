@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  FALLBACK_UNIT, lineHasSomething, nextTypingLine,
+  FALLBACK_UNIT, unitText, lineHasSomething, nextTypingLine,
   buildReceipt,
   checkCustomer,
   customerName,
@@ -1258,7 +1258,7 @@ export function BillPage() {
                                 setUnitMenu(line.itemId);
                               }}
                             >
-                              {line.unit || FALLBACK_UNIT} ▾
+                              {unitText(line.unit) || FALLBACK_UNIT} ▾
                             </button>
                             {unitMenu === line.itemId ? (
                               <ul className="stock-list stock-unit-menu" ref={unitMenuRef}>

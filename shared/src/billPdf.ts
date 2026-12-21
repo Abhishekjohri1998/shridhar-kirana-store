@@ -1,10 +1,10 @@
 import { namelessLines, printedLines } from './link';
 import { receiptLangOf, type Bill, type BillLine, type Ink, type Settings } from './types';
-import { lineAmount, money, qtyText, rateText, round2 } from './money';
+import { lineAmount, lineAmountText, money, qtyText, rateText, round2 } from './money';
 import { inkBounds, inkRowFit, inkSlipScale } from './ink';
 import { EN_RECEIPT_LABELS, type ReceiptLabels } from './receiptLabels';
 import { lineName, pickLang } from './i18n';
-import { carriedBalance, dateStamp, inkStrips, shopAddressLines, shopPhoneLine, stamp } from './doc';
+import { inkStrips, paymentRows, shopAddressLines, shopPhoneLine, stamp } from './doc';
 import { printedUnit } from './stock';
 
 /**
@@ -43,20 +43,21 @@ const RIGHT = PDF_PAGE_W - M;
 const FOOT = 30;
 /*
  * The table of lines (build 115): narrower than the page and centred, so an item's price sits
- * close to it rather than a page-width away, in a bigger type. The shop's asking.
+ * close to it rather than a page-width away, in a bigger type. The shop's asking. Build 117, asked
+ * again: 16 pt items, and the quantity, rate and price columns pulled in nearer the name.
  */
-export const PDF_TABLE_W = 430;
+export const PDF_TABLE_W = 404;
 const TL = (PDF_PAGE_W - PDF_TABLE_W) / 2;
 const TR = TL + PDF_TABLE_W;
 const COL = {
   no: { x: TL, w: 28 },
-  item: { x: TL + 32, w: 206 },
-  qtyR: TL + 290,
-  rateR: TL + 356,
+  item: { x: TL + 32, w: 186 },
+  qtyR: TL + 274,
+  rateR: TL + 336,
   amountR: TR - 4,
 };
-const ITEM_SIZE = 14;
-const ITEM_LEAD = 18;
+const ITEM_SIZE = 16;
+const ITEM_LEAD = 20;
 const INK_ROW = 28;
 const INK_PEN = 1.3;
 const GREY = '#666666';
@@ -146,19 +147,13 @@ function tableRows(bill: Bill, lang: 'en' | 'kn', labels: ReceiptLabels): TableR
       strips,
       qty: counted ? qtyText(line.qty) + (unit ? ' ' + unit : '') : '',
       rate: counted && line.rate > 0 ? rateText(line.rate) : '',
-      amount: money(lineAmount(line.qty, line.rate)),
+      amount: lineAmountText(line.qty, line.rate),
     };
   });
-  const carried = carriedBalance(bill.showBalance, bill.previousBalance);
-  if (carried > 0) {
-    out.push({
-      no: String(lines.length + 1),
-      text: [bill.previousBalanceAt ? labels.oldBalance + ' ' + dateStamp(bill.previousBalanceAt) : labels.oldBalance],
-      given: false, strips: [], qty: '', rate: '', amount: money(carried),
-    });
-  }
+  // With the balance printed, the old balance and an advance go in the payment block under the
+  // table (build 117), as on the slip.
   const advance = round2(bill.advance ?? 0);
-  if (advance > 0) {
+  if (!bill.showBalance && advance > 0) {
     out.push({ no: '', text: [labels.advance], given: false, strips: [], qty: '', rate: '', amount: '-' + money(advance) });
   }
   return out;
@@ -256,7 +251,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     });
     const inkH = stripFits.reduce((h, s) => h + s.h, 0);
     const textH = r.text.length ? r.text.length * ITEM_LEAD + 6 : 0;
-    const h = Math.max(26, inkH + textH);
+    const h = Math.max(28, inkH + textH);
     if (y + h > bottom) newPage(true);
 
     if (i % 2 === 1) ops.push({ t: 'rect', x: TL, y, w: TR - TL, h, fill: BAND });
@@ -264,9 +259,9 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     const firstH = stripFits[0]?.h ?? h;
     const base = stripFits.length || !r.text.length ? y + Math.min(firstH, h) / 2 + 4 : y + 4 + ITEM_SIZE;
     text(COL.no.x + COL.no.w / 2, base, r.no, 12, { align: 'center', color: GREY });
-    text(COL.qtyR, base, r.qty, ITEM_SIZE, { align: 'right', maxW: 48 });
-    text(COL.rateR, base, r.rate, ITEM_SIZE, { align: 'right', maxW: 60 });
-    text(COL.amountR, base, r.amount, ITEM_SIZE, { align: 'right', bold: true, maxW: 66 });
+    text(COL.qtyR, base, r.qty, ITEM_SIZE, { align: 'right', maxW: 52 });
+    text(COL.rateR, base, r.rate, ITEM_SIZE, { align: 'right', maxW: 58 });
+    text(COL.amountR, base, r.amount, ITEM_SIZE, { align: 'right', bold: true, maxW: 60 });
 
     let top = y;
     stripFits.forEach((s, k) => {
@@ -285,11 +280,12 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   });
 
   // ---------------------------------------------------------------- totals
-  const carried = carriedBalance(bill.showBalance, bill.previousBalance);
+  const pay = paymentRows(bill, labels);
   const roundOff = round2(bill.roundOff ?? 0);
   const note = (bill.note ?? '').trim();
   const noteLines = note ? pdfWrap(labels.note + ': ' + note, 10, RIGHT - M, 6) : [];
-  const totalsH = 12 + (roundOff !== 0 ? 22 : 0) + 30 + (bill.showBalance ? 44 : 0)
+  const totalsH = 12 + (roundOff !== 0 ? 22 : 0) + 30
+    + (bill.showBalance ? 21 + (pay.old ? 21 : 0) + (pay.advance ? 21 : 0) + 44 : 0)
     + (noteLines.length ? noteLines.length * 13 + 8 : 0) + (quotation ? 22 : 0) + 30;
   if (y + totalsH > bottom) newPage(false);
   y += 12;
@@ -299,12 +295,19 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     y += size + 7;
   };
   if (roundOff !== 0) kv(labels.roundOff, (roundOff > 0 ? '+' : '') + money(roundOff), 13);
+  // The payment block in the bill screen's order (build 117): Today's total, Old balance, Advance,
+  // TOTAL, Paid, Remaining balance.
+  if (bill.showBalance) {
+    kv(pay.today.left, pay.today.right, 14);
+    if (pay.old) kv(pay.old.left, pay.old.right, 14);
+    if (pay.advance) kv(pay.advance.left, pay.advance.right, 14);
+  }
   ops.push({ t: 'line', x1: TR - 194, y1: y, x2: TR, y2: y, w: 1, color: '#333333' });
   y += 4;
-  kv(labels.total, money(round2(bill.total + carried - round2(bill.advance ?? 0))), 18, true);
+  kv(pay.total.left, pay.total.right, 18, true);
   if (bill.showBalance) {
-    kv(labels.paid, money(bill.paid), 14);
-    kv(labels.balance, money(bill.balance), 15, true);
+    kv(pay.paid.left, pay.paid.right, 14);
+    kv(pay.left.left, pay.left.right, 15, true);
   }
   if (noteLines.length) {
     y += 8;

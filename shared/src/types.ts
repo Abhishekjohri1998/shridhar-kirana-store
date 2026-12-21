@@ -437,6 +437,11 @@ export type Payment = {
    * balance, a cancel -- comes out right without knowing about it. Shown as a positive amount.
    */
   kind?: 'oldBalance';
+  /**
+   * Whose it is, as `GET /payments` lists them (build 117), for History. Never stored: the
+   * customer's name now, looked up when the list is read.
+   */
+  customerName?: string;
 };
 
 /** Who signed in on the tablet, as stock's accounts say. */

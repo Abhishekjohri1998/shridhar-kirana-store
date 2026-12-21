@@ -93,6 +93,11 @@
  * 18. Build 102: when the S Pen last touched or hovered over the glass (msSinceStylus). The stock
  *     page's own pointer events did not say "pen" on the shop's tablet, so the writing strip never
  *     opened; the app's own reading of the pen decides now.
+ * 19. Build 117: the pen writing in a strip on the Bill screen kept starting Android's handwriting
+ *     in the text box beside it (the price box): handwriting starts from a stroke anywhere near a
+ *     box, not only on it. setTextPen(false) switches it off for every EditText (the Bill screen in
+ *     Write mode); a tap still opens the keyboard. setTextPen(true) gives it back (Type mode, or any
+ *     other screen). WebViews are untouched (item 16).
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -324,6 +329,32 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
    * (false, the default). See the plugin's header, item 16.
    */
   @ReactMethod fun setWebHandwriting(on: Boolean) { webPen = on }
+
+  /**
+   * Build 117: whether a pen stroke near one of the app's own text boxes starts handwriting in it
+   * (true, as before) or not (false: the Bill screen in Write mode). See the plugin's header, item 19.
+   */
+  @ReactMethod fun setTextPen(on: Boolean) {
+    if (textPen == on) return
+    textPen = on
+    val activity = currentActivity ?: return
+    UiThreadUtil.runOnUiThread {
+      try {
+        val root = activity.window?.decorView ?: return@runOnUiThread
+        applyTextPen(root)
+      } catch (e: Throwable) { }
+    }
+  }
+
+  private fun applyTextPen(v: View) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (v is WebView) return
+    if (v is EditText) {
+      try { if (v.isAutoHandwritingEnabled != textPen) v.setAutoHandwritingEnabled(textPen) } catch (e: Throwable) { }
+      return
+    }
+    if (v is ViewGroup) for (i in 0 until v.childCount) applyTextPen(v.getChildAt(i))
+  }
 
   /** Build 102: milliseconds since the S Pen last touched or hovered over the glass; -1 if never. */
   @ReactMethod fun msSinceStylus(promise: Promise) {
@@ -593,6 +624,8 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     const val KICK_GAP_MS = 2000L
     /** Build 100: force Android's handwriting on WebViews (the old way), only when the shop asks. */
     @Volatile @JvmStatic var webPen = false
+    /** Build 117: Android's handwriting in the app's own text boxes (off on the Bill screen in Write mode). */
+    @Volatile @JvmStatic var textPen = true
     /** Build 102: when the S Pen last touched or hovered (uptime ms), for msSinceStylus. */
     @Volatile private var lastStylusAt = 0L
     /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
@@ -959,7 +992,9 @@ class ShridharKeyCatcher(context: Context) : FrameLayout(context) {
       return
     }
     if (v is EditText) {
-      if (!v.isAutoHandwritingEnabled) v.setAutoHandwritingEnabled(true)
+      // Build 117: off while the Bill screen is in Write mode (setTextPen), on everywhere else.
+      val want = ShridharNativeModule.textPen
+      if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want)
       return
     }
     if (v is ViewGroup) for (i in 0 until v.childCount) enableHandwriting(v.getChildAt(i))

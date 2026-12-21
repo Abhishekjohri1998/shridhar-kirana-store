@@ -659,6 +659,8 @@ export function SettingsScreen() {
 
       <Card style={styles.card}>
         <SectionTitle>{t('set.deviceSection')}</SectionTitle>
+        {/* First in the card (build 117): under the diagnostics the shop never found it. */}
+        <QuoteOnlySwitch />
         <Text style={styles.hint}>{shop.serverUrl}</Text>
 
         {/* Diagnostics, not interface copy: left in English on purpose, since "window 1152 x 720"
@@ -678,7 +680,6 @@ export function SettingsScreen() {
 
         {hasWebPenSwitch() ? <WebPenSwitch /> : null}
         <PenStripSwitch />
-        <QuoteOnlySwitch />
 
         <View style={{ height: 10 }} />
         {shop.person ? (

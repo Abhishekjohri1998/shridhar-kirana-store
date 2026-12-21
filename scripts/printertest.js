@@ -745,7 +745,7 @@ console.log('Typed English bills as text');
     const lines = shared.receiptTextLines(doc);
     check('show rate: "@ rate" under each item', lines.filter((l) => l.trim().startsWith('@ ')).length === 3);
     check('balance: old balance line, paid and balance', contentMatches(doc, lines)
-      && flat(lines).includes(labels.oldBalance) && flat(lines).includes(labels.paid + ' 300') && flat(lines).includes(labels.balance + ' 555'));
+      && flat(lines).includes(labels.oldBalance) && flat(lines).includes(labels.paid + ' 300') && flat(lines).includes(labels.left + ' 555'));
     check('balance: TOTAL includes what was carried', flat(lines).includes('855'));
     check('customer name and phone on one line', lines.some((l) => l.startsWith('Ramesh') && l.endsWith('9886012345')));
   }

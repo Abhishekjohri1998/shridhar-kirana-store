@@ -293,10 +293,11 @@ async function main() {
   eq('the ink row carries the price', inkRow && inkRow.amount, '40');
   eq('a line with no description still prints its price',
     rich.rows.filter((r) => r.t === 'item' && r.name === '').length, 1);
-  // Paid and Balance on one line.
-  const paidRow = rich.rows.find((r) => r.t === 'kv' && String(r.left).startsWith('Paid'));
-  eq('paid prints when the balance is shown', paidRow && paidRow.left, 'Paid 1000');
-  eq('balance prints on the same line', paidRow && paidRow.right, 'Balance 422');
+  // Paid and Remaining balance, a line each, as the bill screen lists them (build 117).
+  const paidRow = rich.rows.find((r) => r.t === 'kv' && r.left === 'Paid');
+  eq('paid prints when the balance is shown', paidRow && paidRow.right, '1000');
+  const leftRow = rich.rows.find((r) => r.t === 'kv' && r.left === 'Remaining balance');
+  eq('and the remaining balance on the line under it', leftRow && rich.rows.indexOf(leftRow) === rich.rows.indexOf(paidRow) + 1 && leftRow.right, '422');
 
   console.log('\nReceipt document: written and typed on one line, and two-line items');
   {
@@ -374,7 +375,7 @@ async function main() {
       total: 280, roundOff: 0,
     }, SETTINGS);
     const items = picked.rows.filter((r) => r.t === 'item');
-    eq('a picked line prints its quantity with its unit', items[1].name, '2 pack Parle-G');
+    eq('a picked line prints its quantity with its unit', items[1].name, '2 Pack Parle-G');
     eq('a line with no unit prints as it always did', items[2].name, 'Rice');
     check('no round-off, no Round off line', !picked.rows.some((r) => r.t === 'kv' && r.left === 'Round off'));
 
@@ -516,19 +517,24 @@ async function main() {
     showBalance: true,
   };
   const carried = shared.buildReceipt(carriedBill, SETTINGS);
-  const carriedRows = carried.rows.filter((r) => r.t === 'item').slice(1);
-  eq('it prints as a line of the table', carriedRows.length, 5);
-  const oldRow = carriedRows[carriedRows.length - 1];
-  eq('numbered on from the written lines', oldRow.no, '5');
-  eq('it carries the amount', oldRow.amount, '500');
-  check('it says what it is and when', oldRow.name === 'Old bal. 02/08/26', oldRow.name);
+  // Build 117: in the payment rows under the items, as the bill screen lists them, not as a line
+  // of the table (builds 70-116).
+  eq('not a line of the table any more', carried.rows.filter((r) => r.t === 'item').slice(1).length, 4);
+  const kvs = carried.rows.filter((r) => r.t === 'kv');
+  const oldRow = kvs.find((r) => String(r.left).startsWith('Old bal.'));
+  eq('it carries the amount', oldRow && oldRow.right, '500');
+  check('it says what it is and when', oldRow && oldRow.left === 'Old bal. 02/08/26', oldRow && oldRow.left);
+  const payOrder = ["Today's total", 'Old bal.', 'TOTAL', 'Paid', 'Remaining balance']
+    .map((w) => kvs.findIndex((r) => String(r.left).startsWith(w)));
+  check("today's total, old balance, TOTAL, paid, remaining, in the bill screen's order",
+    payOrder.every((v, i) => v >= 0 && (i === 0 || v > payOrder[i - 1])), payOrder.join());
+  eq("today's total is the day's lines", kvs.find((r) => r.left === "Today's total").right, '1370');
   const cTotal = carried.rows.find((r) => r.t === 'kv' && r.left === 'TOTAL');
   eq('the printed total counts it', cTotal && cTotal.right, '1870');
   // The whole point of the change. Before it, a slip could read TOTAL 1370, Paid 1000,
   // Balance 870 -- three numbers a customer had no way to reconcile on the page.
-  const cPB = carried.rows.find((r) => r.t === 'kv' && String(r.left).startsWith('Paid'));
-  const cPaid = { right: String(cPB.left).replace(/^Paid /, '') };
-  const cBal = { right: String(cPB.right).replace(/^Balance /, '') };
+  const cPaid = carried.rows.find((r) => r.t === 'kv' && r.left === 'Paid');
+  const cBal = carried.rows.find((r) => r.t === 'kv' && r.left === 'Remaining balance');
   check('total less paid is the balance, on the paper',
     Number(cTotal.right) - Number(cPaid.right) === Number(cBal.right),
     cTotal.right + ' - ' + cPaid.right + ' != ' + cBal.right);
@@ -556,16 +562,18 @@ async function main() {
     shared.buildReceipt(carriedBill, SETTINGS).rows.length === unnoted.rows.length);
 
   const undated = shared.buildReceipt({ ...carriedBill, previousBalanceAt: null }, SETTINGS);
+  const oldWords = (r) => String(r.t === 'kv' ? r.left : r.name).startsWith('Old bal.');
   eq('with no date it prints the label alone',
-    undated.rows.filter((r) => r.t === 'item').slice(-1)[0].name, 'Old bal.');
+    (undated.rows.find((r) => r.t === 'kv' && oldWords(r)) || {}).left, 'Old bal.');
   const quiet = shared.buildReceipt({ ...carriedBill, showBalance: false }, SETTINGS);
-  check('nothing is carried when the balance is not printed',
-    !quiet.rows.some((r) => r.t === 'item' && String(r.name).startsWith('Old bal.')));
+  check('nothing is carried when the balance is not printed', !quiet.rows.some(oldWords));
+  check("and no Today's total, Paid or Remaining rows either",
+    !quiet.rows.some((r) => r.t === 'kv' && ["Today's total", 'Paid', 'Remaining balance'].includes(r.left)));
   eq("and the total is the day's lines again",
     quiet.rows.find((r) => r.t === 'kv' && r.left === 'TOTAL').right, '1370');
   const credit = shared.buildReceipt({ ...carriedBill, previousBalance: -200 }, SETTINGS);
   check('a customer in credit gets no line',
-    !credit.rows.some((r) => r.t === 'item' && String(r.name).startsWith('Old bal.')));
+    !credit.rows.some(oldWords));
   eq('and no reduced total either',
     credit.rows.find((r) => r.t === 'kv' && r.left === 'TOTAL').right, '1370');
   const none = shared.buildReceipt({ ...carriedBill, previousBalance: undefined }, SETTINGS);

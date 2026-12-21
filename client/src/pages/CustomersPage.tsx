@@ -50,6 +50,8 @@ export function CustomersPage() {
   const shop = useShop();
   const t = shop.t;
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // A town heading being renamed (build 117): every customer in it moves to the new name.
+  const [townEdit, setTownEdit] = useState<{ from: string; to: string } | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -516,7 +518,29 @@ export function CustomersPage() {
             const townHead = view.sort === 'town' && (i === 0 || townOf(results[i - 1]!).toLowerCase() !== townOf(c).toLowerCase());
             return (
               <div key={c.id}>
-              {townHead ? <div className="muted small town-head">{townOf(c) || t('cs.noTown')}</div> : null}
+              {townHead ? (
+                townEdit && townOf(c) && townEdit.from.toLowerCase() === townOf(c).toLowerCase() ? (
+                  <form
+                    className="row town-head"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!townEdit.to.trim()) return;
+                      api.renameTown(townEdit.from, townEdit.to.trim())
+                        .then(() => { setTownEdit(null); return load(); })
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+                    }}
+                  >
+                    <input className="input grow" autoFocus aria-label={t('cs.town')} value={townEdit.to} onChange={(e) => setTownEdit({ ...townEdit, to: e.target.value })} />
+                    <button type="submit" className="btn slim" disabled={!townEdit.to.trim()}>{t('common.save')}</button>
+                    <button type="button" className="btn plain slim" onClick={() => setTownEdit(null)}>{t('common.cancel')}</button>
+                  </form>
+                ) : townOf(c) ? (
+                  <button type="button" className="btn plain slim town-head" title={t('cs.renameTown', { town: townOf(c) })} aria-label={t('cs.renameTown', { town: townOf(c) })}
+                    onClick={() => setTownEdit({ from: townOf(c), to: townOf(c) })}>
+                    {townOf(c)} ✏️
+                  </button>
+                ) : <div className="muted small town-head">{t('cs.noTown')}</div>
+              ) : null}
               <button className="list-row" onClick={() => void openCustomer(c)}>
                 <span className="grow">
                   <span style={{ display: 'block', fontWeight: 700 }}>

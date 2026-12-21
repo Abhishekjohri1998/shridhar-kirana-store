@@ -124,7 +124,7 @@ export function HistoryPage() {
           {rows.map(({ bill, pay }) => pay ? (
             <button key={pay.id} type="button" className="list-row" onClick={() => setOpenPay(pay)}>
               <span className="grow">
-                <span style={{ display: 'block', fontWeight: 700 }}>{pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</span>
+                <span style={{ display: 'block', fontWeight: 700 }}>{(pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')) + (pay.customerName ? ' · ' + pay.customerName : '')}</span>
                 <span className="muted small">
                   {stamp(pay.at)}{pay.note ? ' · ' + pay.note : ''}{pay.cancelled ? ' · ' + t('pay.cancelled') : ''}
                 </span>
@@ -134,7 +134,7 @@ export function HistoryPage() {
           ) : bill ? (
             <button key={bill.no} className="list-row" onClick={() => setOpen(bill)}>
               <span className="grow">
-                <span style={{ display: 'block', fontWeight: 700 }}>{t('hist.billNo', { no: bill.no })}</span>
+                <span style={{ display: 'block', fontWeight: 700 }}>{t('hist.billNo', { no: bill.no }) + (bill.customer?.name ? ' · ' + bill.customer.name : '')}</span>
                 <span className="muted small">
                   {stamp(bill.at)} ·{' '}
                   {bill.lines.length === 1 ? t('hist.oneItem') : t('hist.nItems', { n: bill.lines.length })}

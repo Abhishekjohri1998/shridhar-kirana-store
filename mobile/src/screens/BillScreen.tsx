@@ -3,7 +3,7 @@ import {
   Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import {
-  FALLBACK_UNIT, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
+  FALLBACK_UNIT, unitText, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
   MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan, unitTone, liveDraftBill, type LiveDraftEntry,
   isDraftEmpty, money, pageFlip, parsePaid, parsePrice, round2, slipTailPadding,
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
@@ -23,7 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePrint } from '../lib/usePrint';
 import { useShop } from '../lib/useShop';
 import { useStockSuggest } from '../lib/useStockSuggest';
-import { onHardwareKey, onHardwareScan, onHardwareShortcut, setSuggestOpen, setTakeEnter, setUnitMenuOpen } from '../lib/native';
+import { onHardwareKey, onHardwareScan, onHardwareShortcut, setBillWriting, setSuggestOpen, setTakeEnter, setUnitMenuOpen } from '../lib/native';
 import { api } from '../lib/api';
 import { DateTimeField } from '../components/DateTimeField';
 import { CameraScan } from '../components/CameraScan';
@@ -388,6 +388,9 @@ export function BillScreen() {
     setNewLinesState(mode);
     void AsyncStorage.setItem(LINE_MODE_KEY, mode).catch(() => undefined);
   };
+  // Write mode keeps the pen out of the text boxes until Type is pressed (build 117, native.ts).
+  useEffect(() => { setBillWriting(newLines === 'ink'); }, [newLines]);
+  useEffect(() => () => setBillWriting(false), []);
   /*
    * Calculator billing (build 102): a keypad under the bill, each + one item. On for the bill it was
    * turned on for (build 105), not the device. Its items are found on the bill by their ids
@@ -1622,7 +1625,7 @@ export function BillScreen() {
                             const tone = unitTone(stock.unitsFor(line), line.unit);
                             return (
                               <Text style={[styles.unitBig, { backgroundColor: tone.bg, borderColor: tone.border, color: tone.ink }]}>
-                                {(line.unit || FALLBACK_UNIT) + ' ▾'}
+                                {(unitText(line.unit) || FALLBACK_UNIT) + ' ▾'}
                               </Text>
                             );
                           })()}
@@ -1735,7 +1738,7 @@ export function BillScreen() {
                                       stock.pick(index, line, item, u);
                                     }}
                                   >
-                                    <Text style={[styles.stockChipText, toneText(item.units, u.code)]}>{label + ' ₹' + money(u.price)}</Text>
+                                    <Text style={[styles.stockChipText, toneText(item.units, u.code, item.sellUnit)]}>{label + ' ₹' + money(u.price)}</Text>
                                   </Pressable>
                                 );
                               })}

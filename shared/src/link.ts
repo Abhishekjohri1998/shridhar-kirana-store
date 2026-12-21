@@ -1,4 +1,4 @@
-import { lineAmount, money } from './money';
+import { lineAmount, lineAmountText, money } from './money';
 import { lineHasInk } from './drafts';
 import type { Bill, BillLine } from './types';
 
@@ -100,7 +100,7 @@ export function hiddenLinesText(bill: Pick<Bill, 'lines'>): string {
     .filter(({ l }) => l.hidden === true)
     .map(({ l, i }) => {
       const name = (l.nameKn || l.nameEn || '').trim();
-      return (i + 1) + '. ' + (name ? name + ' ' : '') + money(lineAmount(l.qty, l.rate));
+      return (i + 1) + '. ' + (name ? name + ' ' : '') + lineAmountText(l.qty, l.rate);
     })
     .join(' · ');
 }

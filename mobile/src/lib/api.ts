@@ -444,6 +444,9 @@ export const api = {
         })
       : request<Customer>('/customers', { method: 'POST', body: JSON.stringify(input) }),
   deleteCustomer: (id: string) => request<void>('/customers/' + encodeURIComponent(id), { method: 'DELETE' }),
+  /** Build 117: a town renamed on every customer in it. */
+  renameTown: (from: string, to: string) =>
+    request<{ renamed: number }>('/customers/towns/rename', { method: 'POST', body: JSON.stringify({ from, to }) }),
   inactiveCustomers: (days?: number, never?: boolean) => request<{ days: number; customers: Customer[] }>(
     '/customers/inactive' + (days ? '?days=' + days + (never ? '&never=1' : '') : ''),
   ),

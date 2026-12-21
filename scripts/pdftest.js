@@ -93,9 +93,9 @@ console.log('\nHandwriting');
   // Build 115: an item's price close to it, in a bigger type.
   const pages = S.billPdfPages(bill([line(1, { rate: 45 })]), settings);
   const t = pages[0].ops.filter((o) => o.t === 'text');
-  const item = t.find((o) => o.x === (595 - S.PDF_TABLE_W) / 2 + 32 && o.size === 14);
+  const item = t.find((o) => o.x === (595 - S.PDF_TABLE_W) / 2 + 32 && o.size === 16);
   const price = t.find((o) => o.text === '45' && o.align === 'right' && o.bold);
-  check('the item and its price in 14 pt', item && price && item.size === 14 && price.size === 14, JSON.stringify([item, price]));
+  check('the item and its price in 16 pt (build 117)', item && price && item.size === 16 && price.size === 16, JSON.stringify([item, price]));
   check('the price within the narrower table, not at the page edge', price && price.x <= (595 + S.PDF_TABLE_W) / 2 && price.x < 520, price && String(price.x));
 }
 
@@ -112,9 +112,11 @@ console.log('\nWords, Kannada, quotations, hidden names, balance');
     total: 100, paid: 50, balance: 250, showBalance: true, previousBalance: 200, previousBalanceAt: '2026-11-01T00:00:00.000Z', note: 'Deliver after 5',
   }), settings);
   const t = texts(owed);
-  check('old balance as a line of the table', t.some((s) => s.startsWith('Old bal.')) && t.includes('200'));
+  check('old balance in the payment rows (build 117)', t.some((s) => s.startsWith('Old bal.')) && t.includes('200'));
+  check("today's total, then old balance, TOTAL, paid, remaining", ["Today's total", 'Old bal. 01/11/26', 'TOTAL', 'Paid', 'Remaining balance']
+    .map((w) => t.indexOf(w)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])), JSON.stringify(t.slice(-14)));
   check('total includes it', t.includes('300'));
-  check('paid and balance', t.includes('Paid') && t.includes('50') && t.includes('Balance') && t.includes('250'));
+  check('paid and remaining', t.includes('Paid') && t.includes('50') && t.includes('Remaining balance') && t.includes('250'));
   check('the note', t.some((s) => s === 'Note: Deliver after 5'));
 }
 

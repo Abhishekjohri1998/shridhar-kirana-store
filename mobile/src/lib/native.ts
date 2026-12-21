@@ -21,6 +21,8 @@ type ShridharNative = {
   refreshHandwriting?: () => void;
   /** Absent in builds before 87. */
   setScanCatch?: (on: boolean) => void;
+  /** Absent in builds before 117. */
+  setTextPen?: (on: boolean) => void;
   /** Absent in builds before 102. */
   msSinceStylus?: () => Promise<number>;
   /** Absent in builds before 97. */
@@ -172,6 +174,29 @@ export async function msSinceStylus(): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+/*
+ * The pen and the app's text boxes (build 117, the shop's asking). Writing an item in its strip on
+ * the Bill screen kept waking the price box beside it -- Android starts handwriting from a stroke
+ * near a box, not only on it -- and the writing went into the box. In Write mode the pen no longer
+ * types into boxes; a tap still opens the keyboard, and Type mode (or any other screen) brings the
+ * pen-into-box handwriting back.
+ */
+let billShowing = false;
+let billWriting = false;
+function applyTextPen(): void {
+  try { mod?.setTextPen?.(!(billShowing && billWriting)); } catch { /* an older build */ }
+}
+/** The Bill screen is the one in front (App.tsx). */
+export function setBillShowing(on: boolean): void {
+  billShowing = on;
+  applyTextPen();
+}
+/** The Bill screen's new lines are written (true) or typed (false). */
+export function setBillWriting(on: boolean): void {
+  billWriting = on;
+  applyTextPen();
 }
 
 /** Whether this build reads a barcode scanner (87 on). */

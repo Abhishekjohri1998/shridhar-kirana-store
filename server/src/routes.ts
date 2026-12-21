@@ -499,6 +499,28 @@ api.post('/customers', handler(async (req, res) => {
   }));
 }));
 
+/**
+ * A town renamed on every customer in it (build 117, the shop's asking): a spelling fixed, or two
+ * spellings of one place made one. Matched without regard to case or extra spaces; nothing else
+ * about the customers changes.
+ */
+api.post('/customers/towns/rename', handler(async (req, res) => {
+  const { from, to } = z.object({ from: z.string().trim().min(1).max(60), to: z.string().trim().min(1).max(60) }).parse(req.body);
+  const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const key = tidy(from).toLowerCase();
+  const repo = getRepo();
+  const inTown = (await repo.listCustomers()).filter((c) => tidy(String(c.town ?? '')).toLowerCase() === key);
+  for (const c of inTown) {
+    await repo.upsertCustomer({
+      id: c.id, name: c.name, nameKn: c.nameKn ?? '', phone: c.phone,
+      ...(c.phones ? { phones: c.phones } : {}),
+      whatsapp: c.whatsapp ?? '', address: c.address ?? '', notes: c.notes ?? '', aliases: c.aliases ?? [],
+      town: tidy(to), preferredName: c.preferredName ?? '',
+    });
+  }
+  res.json({ renamed: inTown.length });
+}));
+
 api.put('/customers/:id', handler(async (req, res) => {
   const id = z.string().trim().min(1).parse(req.params.id);
   const patch = customerPatch.parse(req.body);
@@ -541,7 +563,11 @@ api.post('/payments/:id/cancel', handler(async (req, res) => {
 api.get('/payments', handler(async (req, res) => {
   const limit = z.coerce.number().int().min(1).max(500).default(100).parse(req.query.limit ?? 100);
   const customerId = z.string().trim().min(1).max(80).optional().parse(req.query.customerId || undefined);
-  res.json(await getRepo().listPayments(limit, customerId));
+  const payments = await getRepo().listPayments(limit, customerId);
+  // History names whose each one is (build 117); one customer's own list needs no names.
+  if (customerId || !payments.length) return res.json(payments);
+  const names = new Map((await getRepo().listCustomers()).map((c) => [c.id, c.name || c.nameKn || c.phone]));
+  res.json(payments.map((p) => (names.get(p.customerId) ? { ...p, customerName: names.get(p.customerId) } : p)));
 }));
 
 api.delete('/customers/:id', handler(async (req, res) => {

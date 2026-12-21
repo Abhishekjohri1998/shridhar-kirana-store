@@ -33,6 +33,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   const shop = useShop();
   const t = shop.t;
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // A town heading being renamed (build 117): every customer in it moves to the new name.
+  const [townEdit, setTownEdit] = useState<{ from: string; to: string } | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -517,7 +519,39 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             const wa = whatsappNumber(c);
             return (
               <View key={c.id}>
-              {townHead ? <Text style={styles.townHead}>{townOf(c) || t('cs.noTown')}</Text> : null}
+              {townHead ? (
+                townEdit && townOf(c) && townEdit.from.toLowerCase() === townOf(c).toLowerCase() ? (
+                  <View style={styles.townEdit}>
+                    <TextInput
+                      style={styles.townInput}
+                      value={townEdit.to}
+                      autoFocus
+                      accessibilityLabel={t('cs.town')}
+                      onChangeText={(to) => setTownEdit({ ...townEdit, to })}
+                    />
+                    <Button
+                      label={t('common.save')}
+                      style={styles.slim}
+                      disabled={!townEdit.to.trim()}
+                      onPress={() => {
+                        api.renameTown(townEdit.from, townEdit.to.trim())
+                          .then(() => { setTownEdit(null); return load(true); })
+                          .catch((e: unknown) => Alert.alert(e instanceof Error ? e.message : String(e)));
+                      }}
+                    />
+                    <Button label={t('common.cancel')} tone="plain" style={styles.slim} onPress={() => setTownEdit(null)} />
+                  </View>
+                ) : (
+                  <Pressable
+                    disabled={!townOf(c)}
+                    accessibilityRole="button"
+                    accessibilityLabel={townOf(c) ? t('cs.renameTown', { town: townOf(c) }) : undefined}
+                    onPress={() => setTownEdit({ from: townOf(c), to: townOf(c) })}
+                  >
+                    <Text style={styles.townHead}>{(townOf(c) || t('cs.noTown')) + (townOf(c) ? '  ✏️' : '')}</Text>
+                  </Pressable>
+                )
+              ) : null}
               <Pressable style={styles.row} onPress={() => void openCustomer(c)}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>{(c.name || t('cs.unnamed')) + (giftOf(c, giftYear()) ? ' 🎁' : '')}</Text>
@@ -1158,5 +1192,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, fontWeight: '700', color: C.accentDeep },
   chipOn: { backgroundColor: C.accent, borderColor: C.accent },
   chipTextOn: { color: C.accentInk },
+  townEdit: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 4 },
+  townInput: { flex: 1, borderWidth: 1, borderColor: C.line, borderRadius: R.sm, paddingHorizontal: 10, paddingVertical: 6, fontSize: 15, color: C.ink, backgroundColor: C.card },
   townHead: { fontSize: 12, fontWeight: '800', letterSpacing: 0.8, color: C.soft, marginTop: 12, marginBottom: 4, textTransform: 'uppercase' },
 });

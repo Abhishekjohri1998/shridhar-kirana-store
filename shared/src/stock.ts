@@ -31,7 +31,28 @@ export const FALLBACK_UNIT = 'NOS';
  * unit, prints as it always did: the name and its price.
  */
 export function printedUnit(line: { unit?: string; qty: number }): string {
-  return (line.unit ?? '').trim() || (line.qty !== 1 ? FALLBACK_UNIT : '');
+  return unitText(line.unit) || (line.qty !== 1 ? FALLBACK_UNIT : '');
+}
+
+/** Weights and volumes in small letters: kg, g, gm, ml, 500g (build 117). */
+const METRIC_UNIT = /^\d*(?:\.\d+)?\s*(?:kg|kgs|g|gm|gms|grm|gram|grams|mg|ml)$/;
+const LITRE_UNIT = /^(\d*(?:\.\d+)?\s*)(l|ltr|ltrs|litre|liter)$/;
+
+/**
+ * One spelling for a unit whichever item it came from (build 117, the shop's asking: "1 Kg" on
+ * one line of the bill and "1 kg" on the next, because two items spelt it differently in stock).
+ * Weights in small letters (kg, gm, 500g), litres with a capital L, NOS as it is, the rest with a
+ * capital first letter (Pkt, Box, Bag). Only how it shows and prints: the line keeps stock's code.
+ */
+export function unitText(code: string | undefined): string {
+  const c = (code ?? '').trim();
+  if (!c) return '';
+  const k = c.toLowerCase();
+  if (k === FALLBACK_UNIT.toLowerCase()) return FALLBACK_UNIT;
+  if (METRIC_UNIT.test(k)) return k;
+  const litre = LITRE_UNIT.exec(k);
+  if (litre) return litre[1] + 'L' + litre[2]!.slice(1);
+  return c.charAt(0).toUpperCase() + c.slice(1).toLowerCase();
 }
 
 /**

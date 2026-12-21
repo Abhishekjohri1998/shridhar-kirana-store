@@ -14,6 +14,15 @@ export function roundToStep(total: number, step: number): number {
   return round2(Math.floor(total / step + 0.5 + 1e-9) * step);
 }
 
+/** What a line with no price prints in place of its amount (build 117, the shop's asking): not "0". */
+export const NO_PRICE = '--';
+
+/** A line's amount as the paper and shared texts say it: "--" when no price was entered. */
+export function lineAmountText(qty: number, rate: number): string {
+  const a = lineAmount(qty, rate);
+  return a === 0 ? NO_PRICE : money(a);
+}
+
 export function lineAmount(qty: number, rate: number): number {
   return round2(qty * rate);
 }

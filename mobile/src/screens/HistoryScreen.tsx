@@ -133,7 +133,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
         rows.map((row) => row.kind === 'pay' ? (
           <Pressable key={row.pay.id} style={styles.row} onPress={() => setOpenPay(row.pay)}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.no}>{row.pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</Text>
+              <Text style={styles.no}>{(row.pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')) + (row.pay.customerName ? ' · ' + row.pay.customerName : '')}</Text>
               <Text style={styles.when}>
                 {stamp(row.pay.at)}
                 {row.pay.note ? ' · ' + row.pay.note : ''}
@@ -145,7 +145,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
         ) : (({ bill }) => (
           <Pressable key={bill.no} style={styles.row} onPress={() => setOpen(bill)}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.no}>{t('hist.billNo', { no: bill.no })}</Text>
+              <Text style={styles.no}>{t('hist.billNo', { no: bill.no }) + (bill.customer?.name ? ' · ' + bill.customer.name : '')}</Text>
               <Text style={styles.when}>
                 {stamp(bill.at)} ·{' '}
                 {bill.lines.length === 1 ? t('hist.oneItem') : t('hist.nItems', { n: bill.lines.length })}

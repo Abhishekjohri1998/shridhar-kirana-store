@@ -1,6 +1,6 @@
 import { namelessLines, printedLines } from './link';
 import { receiptLangOf, receiptStyleOf, type Bill, type BillLine, type Ink, type Quotation, type Settings, type HiddenReceipt, type ReceiptStyle } from './types';
-import { lineAmount, money, qtyText, rateText, round2, roundedRate } from './money';
+import { lineAmount, lineAmountText, money, qtyText, rateText, round2, roundedRate } from './money';
 import { INK_BLEED, INK_GUTTER, INK_STROKE_DOTS, inkBounds, inkRowFit, inkSlipScale } from './ink';
 import { inkMaxWidth, paperProfile } from './paper';
 import { EN_RECEIPT_LABELS, type ReceiptLabels } from './receiptLabels';
@@ -617,7 +617,7 @@ export function buildReceipt(
   const dots = paperProfile(settings.paper).dots;
   const written = lines.filter((l) => inkStrips(l).length > 0);
   const widestAmount = written.reduce(
-    (w, l) => Math.max(w, amountWidthEstimate(money(lineAmount(l.qty, l.rate)))), 0);
+    (w, l) => Math.max(w, amountWidthEstimate(lineAmountText(l.qty, l.rate))), 0);
   const tickSlot = written.some((l) => l.given === true) ? INK_MARK_W : 0;
   const nameX = RASTER.pad + RASTER.qtyCol + INK_GUTTER;
   const inkRoom = Math.max(80, Math.min(
@@ -640,7 +640,7 @@ export function buildReceipt(
       // writes by hand -- "2 kg rice" -- so a separate column of ones told nobody anything, while
       // a serial number matches the numbering on screen and makes a line easy to point at.
       no: String(index + 1),
-      amount: money(lineAmount(line.qty, line.rate)),
+      amount: lineAmountText(line.qty, line.rate),
       // The shop's "show item rate under each item": off means nothing at all under an item --
       // not even the rate of a total typed over it (500 for 3). On prints "@ rate" under each.
       note: settings.showRate ? '@ ' + rateText(line.rate) : undefined,
@@ -716,10 +716,8 @@ export function buildReceipt(
   });
 
   /*
-   * What they already owed, printed as the last line of the table rather than as a footnote.
-   * It is part of what is being asked for, so it is added up with everything else -- which is
-   * what makes TOTAL - Paid = Balance true on the paper. Before this, a slip could read
-   * "TOTAL 150, Paid 100, Balance 500" and a customer had no way to see where 500 came from.
+   * What they already owed. It is part of what is being asked for, so TOTAL counts it -- which is
+   * what makes TOTAL - Paid = Balance true on the paper.
    *
    * Gated on showBalance: without the Paid and Balance lines under it, a larger TOTAL has
    * nothing to explain it, and a cash customer would be handed a slip demanding more than they
@@ -729,27 +727,19 @@ export function buildReceipt(
   const carried = carriedBalance(bill.showBalance, bill.previousBalance);
   // Only a bill the server marked: older bills with an advance on file print as they always did.
   const advance = round2(bill.advance ?? 0);
+  /*
+   * Build 117: with the balance printed, the paper ends the way the bill screen's list does --
+   * Today's total, Old balance with its date, Advance, TOTAL, Paid, Remaining balance, one to a
+   * line under the items (`paymentRows` below). Builds 70-116 printed the old balance as a
+   * numbered line of the table and Paid and Balance together on one line.
+   */
+  const summary = bill.showBalance === true;
 
   if (compact) {
-    const withCarried = carried > 0
-      ? [...compactEntries, (lines.length + 1) + ')' + money(carried)]
-      : compactEntries;
-    const entries = advance > 0 ? [...withCarried, labels.advance + ' -' + money(advance)] : withCarried;
+    const entries = !summary && advance > 0 ? [...compactEntries, labels.advance + ' -' + money(advance)] : compactEntries;
     for (const text of compactLines(entries, dots)) rows.push({ t: 'center', text, size: RASTER.itemSize });
   }
-  else if (carried > 0) {
-    rows.push({
-      t: 'item',
-      // Carries on from the written lines: the column is a line's place on the paper, and a gap
-      // or a dash there reads as a printing fault.
-      no: String(lines.length + 1),
-      name: bill.previousBalanceAt
-        ? labels.oldBalance + ' ' + dateStamp(bill.previousBalanceAt)
-        : labels.oldBalance,
-      amount: money(carried),
-    });
-  }
-  if (!compact && advance > 0) {
+  else if (!summary && advance > 0) {
     rows.push({ t: 'item', no: '', name: labels.advance, amount: '-' + money(advance) });
   }
 
@@ -765,20 +755,19 @@ export function buildReceipt(
       t: 'kv', left: labels.roundOff, right: (roundOff > 0 ? '+' : '') + money(roundOff), size: 22,
     });
   }
-  rows.push(
-    // bill.total is the shop's own figure and is left alone; only what the paper says changes.
-    { t: 'kv', left: labels.total, right: money(round2(bill.total + carried - advance)), size: 30, bold: true },
-  );
-
-  // Paid and what is left, on one line: the second half of the shop's "shorter slip".
-  if (bill.showBalance) {
-    rows.push({
-      t: 'kv',
-      left: labels.paid + ' ' + money(bill.paid),
-      right: labels.balance + ' ' + money(bill.balance),
-      size: 22,
-      bold: true,
-    });
+  const pay = paymentRows(bill, labels);
+  if (summary) {
+    rows.push({ t: 'kv', left: pay.today.left, right: pay.today.right, size: 22 });
+    if (pay.old) rows.push({ t: 'kv', left: pay.old.left, right: pay.old.right, size: 22 });
+    if (pay.advance) rows.push({ t: 'kv', left: pay.advance.left, right: pay.advance.right, size: 22 });
+  }
+  // bill.total is the shop's own figure and is left alone; only what the paper says changes.
+  rows.push({ t: 'kv', left: pay.total.left, right: pay.total.right, size: 30, bold: true });
+  if (summary) {
+    rows.push(
+      { t: 'kv', left: pay.paid.left, right: pay.paid.right, size: 22 },
+      { t: 'kv', left: pay.left.left, right: pay.left.right, size: 26, bold: true },
+    );
   }
 
   /**
@@ -812,6 +801,32 @@ export function buildReceipt(
   );
 
   return { width: paperProfile(settings.paper).dots, rows };
+}
+
+/** One row of a bill's payment block: its words and its figure. */
+export interface PayRow { left: string; right: string }
+
+/**
+ * A bill's payment block as the slip and the shared PDF print it (build 117), in the order the
+ * bill screen's list shows it: Today's total, Old balance with its date (when they owed
+ * something and it is printed), Advance (money they had paid ahead, taken off), TOTAL, Paid,
+ * Remaining balance. TOTAL is there whether or not the rest is printed.
+ */
+export function paymentRows(bill: Bill, labels: ReceiptLabels): {
+  today: PayRow; old: PayRow | null; advance: PayRow | null; total: PayRow; paid: PayRow; left: PayRow;
+} {
+  const carried = carriedBalance(bill.showBalance, bill.previousBalance);
+  const advance = round2(bill.advance ?? 0);
+  return {
+    today: { left: labels.today, right: money(round2(bill.total)) },
+    old: carried > 0
+      ? { left: bill.previousBalanceAt ? labels.oldBalance + ' ' + dateStamp(bill.previousBalanceAt) : labels.oldBalance, right: money(carried) }
+      : null,
+    advance: advance > 0 ? { left: labels.advance, right: '-' + money(advance) } : null,
+    total: { left: labels.total, right: money(round2(bill.total + carried - advance)) },
+    paid: { left: labels.paid, right: money(bill.paid) },
+    left: { left: labels.left, right: money(bill.balance) },
+  };
 }
 
 /**
