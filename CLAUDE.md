@@ -225,6 +225,16 @@ index goes BEFORE `pickStockItem` (pick sets a typed quantity first); after it, 
   (WeakMap) and sets `others` only when the list changed (a new array every 4 s redrew the Bill
   screen under the pen).
 
+**Bare-IP address (2026-12-21):** some public wifi resets any connection whose TLS name is
+`*.sslip.io` (ERR_CONNECTION_RESET; DNS resolves fine, so Private DNS does not help). Billing is
+also served at `https://3.111.82.220`: a Let's Encrypt IP certificate (`profile shortlived`, about
+7 days, Caddy renews it via http-01 on port 80) and `default_sni 3.111.82.220` in the Caddyfile's
+global block, since clients send no SNI to an IP. Tablets on such wifi: Change server address ->
+`3.111.82.220`. The Caddyfile lives only on the server (backups beside it in `/etc/caddy`);
+`deploy/bootstrap.sh` OVERWRITES it, so re-add the IP block and the stock block after running it.
+The Stock tab is still `stock.3.111.82.220.sslip.io` (only ports 80/443 are open, so stock has no
+IP address of its own yet).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a
