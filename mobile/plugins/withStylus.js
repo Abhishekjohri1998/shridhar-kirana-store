@@ -335,8 +335,8 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
    * (true, as before) or not (false: the Bill screen in Write mode). See the plugin's header, item 19.
    */
   @ReactMethod fun setTextPen(on: Boolean) {
-    if (textPen == on) return
-    textPen = on
+    if (textPenOn == on) return
+    textPenOn = on
     val activity = currentActivity ?: return
     UiThreadUtil.runOnUiThread {
       try {
@@ -350,7 +350,7 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     if (v is WebView) return
     if (v is EditText) {
-      try { if (v.isAutoHandwritingEnabled != textPen) v.setAutoHandwritingEnabled(textPen) } catch (e: Throwable) { }
+      try { if (v.isAutoHandwritingEnabled != textPenOn) v.setAutoHandwritingEnabled(textPenOn) } catch (e: Throwable) { }
       return
     }
     if (v is ViewGroup) for (i in 0 until v.childCount) applyTextPen(v.getChildAt(i))
@@ -625,7 +625,7 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     /** Build 100: force Android's handwriting on WebViews (the old way), only when the shop asks. */
     @Volatile @JvmStatic var webPen = false
     /** Build 117: Android's handwriting in the app's own text boxes (off on the Bill screen in Write mode). */
-    @Volatile @JvmStatic var textPen = true
+    @Volatile @JvmStatic var textPenOn = true
     /** Build 102: when the S Pen last touched or hovered (uptime ms), for msSinceStylus. */
     @Volatile private var lastStylusAt = 0L
     /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
@@ -993,7 +993,7 @@ class ShridharKeyCatcher(context: Context) : FrameLayout(context) {
     }
     if (v is EditText) {
       // Build 117: off while the Bill screen is in Write mode (setTextPen), on everywhere else.
-      val want = ShridharNativeModule.textPen
+      val want = ShridharNativeModule.textPenOn
       if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want)
       return
     }

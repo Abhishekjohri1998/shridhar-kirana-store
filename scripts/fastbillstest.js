@@ -1096,7 +1096,7 @@ function build117b() {
   check('tablet: quotation switch is the first thing under This device', set.indexOf('<QuoteOnlySwitch />') > set.indexOf("<SectionTitle>{t('set.deviceSection')}</SectionTitle>") && set.indexOf('<QuoteOnlySwitch />') < set.indexOf('{shop.serverUrl}</Text>'));
   // The pen stays out of text boxes in Write mode.
   const plugin = rd('mobile/plugins/withStylus.js');
-  check('native: setTextPen, and the layout pass follows it', plugin.includes('@ReactMethod fun setTextPen(on: Boolean)') && plugin.includes('val want = ShridharNativeModule.textPen'));
+  check('native: setTextPen, and the layout pass follows it', plugin.includes('@ReactMethod fun setTextPen(on: Boolean)') && plugin.includes('val want = ShridharNativeModule.textPenOn'));
   check('bill: Write mode switches it off', rd('mobile/src/screens/BillScreen.tsx').includes("setBillWriting(newLines === 'ink')") && rd('mobile/App.tsx').includes("setBillShowing(working && app === 'billing' && tab === 'bill')"));
   // PDF items bigger and closer.
   check('pdf: items 16 pt in a narrower table', shared.PDF_TABLE_W === 404 && rd('shared/src/billPdf.ts').includes('const ITEM_SIZE = 16;'));

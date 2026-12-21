@@ -215,10 +215,10 @@ check('build 100: a WebView is left as its page sets it unless the old way is on
   && !/if \(v is WebView \|\| v is EditText\)/.test(pkg));
 
 console.log('\nStylus writing in the app\'s own text boxes (build 76)');
-check('every EditText gets handwriting as setTextPen says (on unless the Bill screen is in Write mode, build 117)', pkg.includes('if (v is EditText) {\n      // Build 117: off while the Bill screen is in Write mode (setTextPen), on everywhere else.\n      val want = ShridharNativeModule.textPen\n      if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want)')
+check('every EditText gets handwriting as setTextPen says (on unless the Bill screen is in Write mode, build 117)', pkg.includes('if (v is EditText) {\n      // Build 117: off while the Bill screen is in Write mode (setTextPen), on everywhere else.\n      val want = ShridharNativeModule.textPenOn\n      if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want)')
   && pkg.includes('import android.widget.EditText'));
-check('textPen starts on', mod.includes('@Volatile @JvmStatic var textPen = true'));
-check('setTextPen applies at once to every EditText, never a WebView', /@ReactMethod fun setTextPen\(on: Boolean\)[\s\S]*?applyTextPen\(root\)/.test(mod) && /private fun applyTextPen\(v: View\) \{[\s\S]*?if \(v is WebView\) return[\s\S]*?setAutoHandwritingEnabled\(textPen\)/.test(mod));
+check('textPen starts on', mod.includes('@Volatile @JvmStatic var textPenOn = true'));
+check('setTextPen applies at once to every EditText, never a WebView', /@ReactMethod fun setTextPen\(on: Boolean\)[\s\S]*?applyTextPen\(root\)/.test(mod) && /private fun applyTextPen\(v: View\) \{[\s\S]*?if \(v is WebView\) return[\s\S]*?setAutoHandwritingEnabled\(textPenOn\)/.test(mod));
 check('checked at every layout', pkg.includes('viewTreeObserver.addOnGlobalLayoutListener { enableHandwriting(this) }'));
 check('the catcher never takes focus', pkg.includes('isFocusable = false') && pkg.includes('isFocusableInTouchMode = false')
   && pkg.includes('descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS'));
