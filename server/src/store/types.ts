@@ -67,6 +67,8 @@ export type CustomerInput = {
   aliases?: string[];
   /** Town or area; absent leaves what is stored. */
   town?: string;
+  /** What the shop calls them (build 115); absent leaves what is stored, '' clears it. */
+  preferredName?: string;
   /** Every number, primary first. When given, `phone` is taken from its first entry. */
   phones?: string[];
   whatsapp?: string;
@@ -217,6 +219,12 @@ export type Repo = {
    * customers with none are left out. Only `customerId`'s when given.
    */
   oldBalances(customerId?: string): Promise<Record<string, number>>;
+
+  /**
+   * Each customer's newest payment (build 115), any kind, cancelled ones left out, by customer id:
+   * a payment or a balance update is a visit to the shop. Only `customerId`'s when given.
+   */
+  lastPaidAt(customerId?: string): Promise<Record<string, string>>;
 
   /** Newest first; a customer's own when `customerId` is given. */
   listQuotations(limit: number, customerId?: string): Promise<Quotation[]>;

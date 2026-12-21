@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import {
   FALLBACK_UNIT, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
-  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan, liveDraftBill, type LiveDraftEntry,
+  MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan, unitTone, liveDraftBill, type LiveDraftEntry,
   isDraftEmpty, money, pageFlip, parsePaid, parsePrice, round2, slipTailPadding,
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
@@ -197,6 +197,17 @@ export function BillScreen() {
     setLiveOpen(false);
     setLiveView(null);
     setScanNote({ text: ok ? t('live.taken') : t('live.takeFailed'), bad: !ok });
+  };
+  /** The line the camera last put an item on (build 115), for its unit chips. */
+  const camLine = scanNote?.key ? shop.cart.find((l) => l.itemId === scanNote.key) : undefined;
+  /** A unit chosen in the camera: as if chosen from the line's own unit menu. */
+  const camUnit = (key: string, code: string) => {
+    const index = shop.cart.findIndex((l) => l.itemId === key);
+    const line = index >= 0 ? shop.cart[index] : undefined;
+    const u = line ? stock.unitsFor(line).find((x) => x.code === code) : undefined;
+    if (!line || !u) return;
+    clearTyped(key);
+    stock.changeUnit(index, line, u);
   };
   /** The camera's quantity box (build 111): the scanned line takes it as if typed in its own box. */
   const camQty = (key: string, qty: number) => {
@@ -811,6 +822,25 @@ export function BillScreen() {
     : 0;
 
   /*
+   * The summary under the items (build 115): the grand total as the customer owes it -- old balance
+   * in whether or not it prints -- and Paid / Remaining, which change each other while ✏️ is on.
+   */
+  const sumGrand = round2(shop.cartTotal + Math.max(walkIn, 0) - advance);
+  const [sumEdit, setSumEdit] = useState(false);
+  const [leftText, setLeftText] = useState<string | null>(null);
+  const [leftBad, setLeftBad] = useState(false);
+  useEffect(() => { setSumEdit(false); setLeftText(null); setLeftBad(false); }, [shop.activeDraftId]);
+  const onLeftTyped = (v: string) => {
+    setLeftText(v);
+    const n = Number(v.replace(/[₹,\s]/g, ''));
+    if (v.trim() === '' || !Number.isFinite(n)) { setLeftBad(false); return; }
+    // Remaining = what they owed + today - paid, so paid is the rest.
+    const p = round2(walkIn + shop.cartTotal - n);
+    setLeftBad(p < 0);
+    if (p >= 0) shop.setPaidInput(String(p));
+  };
+
+  /*
    * What the customer is actually being asked for: today's lines plus whatever they already
    * owed. cartTotal stays the lines alone -- it is what the server stores as the bill's own
    * total and what buildReceipt is handed, and buildReceipt adds the carried balance itself.
@@ -1223,6 +1253,16 @@ export function BillScreen() {
         >
           <Text style={[styles.tabNewText, calcOn && styles.modeOptTextOn]}>{'🧮 ' + t('calc.bill')}</Text>
         </Pressable>
+        {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
+        <Pressable
+          onPress={() => shop.setGroupOn(!shop.groupOn)}
+          style={[styles.tabNew, shop.groupOn && styles.modeOptOn]}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: shop.groupOn }}
+          accessibilityLabel={t('bill.groupOn')}
+        >
+          <Text style={[styles.tabNewText, shop.groupOn && styles.modeOptTextOn]}>{'🗂 ' + t('bill.groupOn')}</Text>
+        </Pressable>
         {/* The camera as a barcode scanner (build 105): items, or a customer's QR card. */}
         <Pressable
           onPress={() => setCamOpen(true)}
@@ -1537,7 +1577,8 @@ export function BillScreen() {
                           accessibilityLabel={t('stock.qtyOf', { n: index + 1 })}
                           // Empty on the way in, the old figure showing faintly, so a fresh one is
                           // typed rather than deleted first. Left empty, the old one stays.
-                          value={qtyText[line.itemId] ?? (line.rate > 0 ? String(line.qty) : '')}
+                          // Shown whenever it is not the plain 1 (build 115): 5 typed with no rate yet stays 5.
+                          value={qtyText[line.itemId] ?? (line.rate > 0 || line.qty !== 1 ? String(line.qty) : '')}
                           placeholder="1"
                           placeholderTextColor={C.faint}
                           onChangeText={(text) => {
@@ -1576,7 +1617,15 @@ export function BillScreen() {
                             setUnitMenu(line.itemId);
                           }}
                         >
-                          <Text style={styles.stockUnit}>{(line.unit || FALLBACK_UNIT) + ' ▾'}</Text>
+                          {(() => {
+                            // Light for small units, bright for big ones (build 115), so a box is never taken for a piece.
+                            const tone = unitTone(stock.unitsFor(line), line.unit);
+                            return (
+                              <Text style={[styles.unitBig, { backgroundColor: tone.bg, borderColor: tone.border, color: tone.ink }]}>
+                                {(line.unit || FALLBACK_UNIT) + ' ▾'}
+                              </Text>
+                            );
+                          })()}
                         </Pressable>
                         {/* The rate: quantity x rate is the price box's total. Typing a total there
                             instead still works, and sets this from it. */}
@@ -1614,7 +1663,7 @@ export function BillScreen() {
                           return (
                             <Pressable
                               key={u.code}
-                              style={[styles.stockChip, at === unitHi && styles.stockChipOn]}
+                              style={[styles.stockChip, toneStyle(stock.unitsFor(line), u.code), at === unitHi && styles.stockChipOn]}
                               accessibilityState={{ selected: u.code === line.unit }}
                               onPress={() => {
                                 clearTyped(line.itemId);
@@ -1622,7 +1671,7 @@ export function BillScreen() {
                                 setUnitMenu(null);
                               }}
                             >
-                              <Text style={[styles.stockChipText, at === unitHi && styles.stockChipTextOn]}>{label + ' ₹' + money(u.price)}</Text>
+                              <Text style={[styles.stockChipText, toneText(stock.unitsFor(line), u.code), at === unitHi && styles.stockChipTextOn]}>{label + ' ₹' + money(u.price)}</Text>
                             </Pressable>
                           );
                         })}
@@ -1677,7 +1726,7 @@ export function BillScreen() {
                                 return (
                                   <Pressable
                                     key={u.code}
-                                    style={styles.stockChip}
+                                    style={[styles.stockChip, toneStyle(item.units, u.code)]}
                                     accessibilityLabel={t('stock.pick', {
                                       name: lineName(item, shop.lang), unit: label, price: money(u.price),
                                     })}
@@ -1686,7 +1735,7 @@ export function BillScreen() {
                                       stock.pick(index, line, item, u);
                                     }}
                                   >
-                                    <Text style={styles.stockChipText}>{label + ' ₹' + money(u.price)}</Text>
+                                    <Text style={[styles.stockChipText, toneText(item.units, u.code)]}>{label + ' ₹' + money(u.price)}</Text>
                                   </Pressable>
                                 );
                               })}
@@ -1824,6 +1873,77 @@ export function BillScreen() {
         />
       ) : null}
       <View style={styles.foot}>
+        {view === 'items' && shop.customer && !shop.quotationMode ? (
+          /*
+           * The customer's figures under the items (build 115), so nobody types them in as lines:
+           * today's total and the old balance as they are, the grand total, and what is paid and
+           * left -- those two change each other, after ✏️.
+           */
+          <View style={styles.sumRow}>
+            <View style={styles.sumCell}>
+              <Text style={styles.sumLabel}>{t('sum.today')}</Text>
+              <Text style={styles.sumValue}>{money(shop.cartTotal)}</Text>
+            </View>
+            {walkIn > 0 ? (
+              <View style={styles.sumCell}>
+                <Text style={styles.sumLabel} numberOfLines={1}>
+                  {t('sum.old') + (shop.customerBalanceAt ? ' ' + dateStamp(shop.customerBalanceAt) : '')}
+                </Text>
+                <Text style={styles.sumValue}>{money(walkIn)}</Text>
+              </View>
+            ) : null}
+            {advance > 0 ? (
+              <View style={styles.sumCell}>
+                <Text style={styles.sumLabel}>{t('sum.advance')}</Text>
+                <Text style={styles.sumValue}>{'-' + money(advance)}</Text>
+              </View>
+            ) : null}
+            <View style={styles.sumCell}>
+              <Text style={styles.sumLabel}>{t('sum.grand')}</Text>
+              <Text style={[styles.sumValue, styles.sumGrand]}>{money(sumGrand)}</Text>
+            </View>
+            <View style={styles.sumCell}>
+              <Text style={styles.sumLabel}>{t('sum.paid')}</Text>
+              {sumEdit ? (
+                <TextInput
+                  style={styles.sumInput}
+                  keyboardType="decimal-pad"
+                  value={paid}
+                  placeholder="0"
+                  placeholderTextColor={C.faint}
+                  selectTextOnFocus
+                  onChangeText={(v) => { setLeftText(null); shop.setPaidInput(v); }}
+                />
+              ) : (
+                <Text style={styles.sumValue}>{paidValid ? money(paidAmount) : '—'}</Text>
+              )}
+            </View>
+            <View style={styles.sumCell}>
+              <Text style={styles.sumLabel}>{t('sum.left')}</Text>
+              {sumEdit ? (
+                <TextInput
+                  style={[styles.sumInput, leftBad && styles.priceMissing]}
+                  keyboardType="numbers-and-punctuation"
+                  value={leftText ?? (paidValid ? String(balanceAfter) : '')}
+                  selectTextOnFocus
+                  onChangeText={onLeftTyped}
+                  onBlur={() => setLeftText(null)}
+                />
+              ) : (
+                <Text style={[styles.sumValue, styles.sumLeft]}>{paidValid ? money(balanceAfter) : '—'}</Text>
+              )}
+            </View>
+            <Pressable
+              style={[styles.iconToggle, sumEdit && styles.iconToggleOn]}
+              onPress={() => { setSumEdit(!sumEdit); setLeftText(null); }}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: sumEdit }}
+              accessibilityLabel={sumEdit ? t('sum.done') : t('sum.edit')}
+            >
+              <Text style={styles.iconToggleText}>{sumEdit ? '✓' : '✏️'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {view === 'items' ? (
           /* Nothing here commits anything, so a resting palm has nothing to press. */
           <View style={styles.itemsBar}>
@@ -1850,15 +1970,7 @@ export function BillScreen() {
           ) : null}
         </View>
 
-        {/* This tab as a quotation: saved and printed as one, never as a sale. */}
-        <View style={styles.switchRow}>
-          <Switch
-            value={shop.quotationMode}
-            onValueChange={(v) => shop.setQuotationMode(v)}
-            trackColor={{ true: C.accent, false: C.line }}
-          />
-          <Text style={styles.switchLabel}>{'📝 ' + t('bill.quotation')}</Text>
-        </View>
+        {/* A quotation (📄 in the buttons below) says so here. */}
         {shop.quotationMode ? (
           <Text style={styles.payLabel}>
             {shop.editingQuotation != null ? t('bill.editingQuote', { no: shop.editingQuotation }) : t('bill.quotationOn')}
@@ -1942,15 +2054,7 @@ export function BillScreen() {
             onChangeText={shop.setNote}
           />
         </View>
-        {/* Only the customer's copy loses the names; this screen keeps showing them. */}
-        <View style={styles.switchRow}>
-          <Switch
-            value={shop.hideNames}
-            onValueChange={(v) => shop.setHideNames(v)}
-            trackColor={{ true: C.accent, false: C.line }}
-          />
-          <Text style={styles.switchLabel}>{t('bill.hideNames')}</Text>
-        </View>
+        {/* Only the customer's copy loses the names (👁️ below); this screen keeps showing them. */}
         {shop.hideNames ? <Text style={styles.hiddenTag}>{t('bill.namesHidden')}</Text> : null}
 
         {/* Without this line a TOTAL larger than the lines above has nothing explaining it. */}
@@ -1987,13 +2091,28 @@ export function BillScreen() {
         </View>
 
         <View style={styles.actions}>
-          <Button
-            label={t('bill.preview')}
-            tone="plain"
-            disabled={!hasSomething}
-            style={{ flex: 1 }}
-            onPress={() => setPreview(draft())}
-          />
+          {/* Build 115: no Preview button -- Print shows the bill first. Its room holds the two
+              switches the shop uses most: 📄 quotation, 👁️ item descriptions on the paper. */}
+          {shop.quoteOnly ? null : (
+            <Pressable
+              style={[styles.iconToggle, shop.quotationMode && styles.iconToggleOn]}
+              onPress={() => shop.setQuotationMode(!shop.quotationMode)}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: shop.quotationMode }}
+              accessibilityLabel={t('bill.quotation')}
+            >
+              <Text style={styles.iconToggleText}>📄</Text>
+            </Pressable>
+          )}
+          <Pressable
+            style={[styles.iconToggle, shop.hideNames && styles.iconToggleOn]}
+            onPress={() => shop.setHideNames(!shop.hideNames)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: shop.hideNames }}
+            accessibilityLabel={t('bill.hideNames')}
+          >
+            <Text style={[styles.iconToggleText, shop.hideNames && styles.iconStruck]}>👁️</Text>
+          </Pressable>
           {/* The bill written down without going to paper. The icons sit beside the words
               rather than inside them, so Kannada keeps its own label. */}
           <Button
@@ -2103,6 +2222,9 @@ export function BillScreen() {
         onClose={() => setCamOpen(false)}
         note={scanNote}
         onQty={camQty}
+        units={camLine ? stock.unitsFor(camLine) : undefined}
+        unit={camLine?.unit}
+        onUnit={camUnit}
         t={t}
       />
 
@@ -2136,6 +2258,15 @@ const MORE_SLOT = 26;
  * usual line does not reach that far and prints as written.
  */
 const STRIP_LONG = 1.3;
+
+/** A unit chip in its size's colour (build 115): light for small units, bright for big ones. */
+function toneStyle(units: readonly { code: string; price: number }[], code: string) {
+  const tone = unitTone(units, code);
+  return { backgroundColor: tone.bg, borderColor: tone.border };
+}
+function toneText(units: readonly { code: string; price: number }[], code: string) {
+  return { color: unitTone(units, code).ink };
+}
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0, backgroundColor: C.bg },
@@ -2296,6 +2427,33 @@ const styles = StyleSheet.create({
   modeOptTextOn: { color: C.accentInk, fontWeight: '700' },
   printerDot: { width: 10, height: 10, borderRadius: 5 },
   stockUnit: { fontSize: 13, color: C.soft, marginLeft: 6, minWidth: 28 },
+  /** The line's unit (build 115): big, in its size's colour. */
+  unitBig: {
+    fontSize: 16, fontWeight: '800', marginLeft: 6, minWidth: 44, textAlign: 'center', overflow: 'hidden',
+    paddingHorizontal: 10, paddingVertical: 7, borderRadius: R.sm, borderWidth: 1,
+  },
+  /** 📄 and 👁️ in Bill details, ✏️ on the summary (build 115). */
+  iconToggle: {
+    minWidth: 52, height: 48, borderRadius: R.sm, borderWidth: 1, borderColor: C.lineStrong,
+    backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8,
+  },
+  iconToggleOn: { backgroundColor: C.accentWash, borderColor: C.accent, borderWidth: 2 },
+  iconToggleText: { fontSize: 22 },
+  iconStruck: { opacity: 0.45 },
+  /** The customer's figures under the items (build 115). */
+  sumRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8,
+    borderBottomWidth: 1, borderColor: C.line, flexWrap: 'wrap',
+  },
+  sumCell: { flex: 1, minWidth: 96 },
+  sumLabel: { ...TYPE.label, fontSize: 11, marginBottom: 2 },
+  sumValue: { fontSize: 18, fontWeight: '800', color: C.ink },
+  sumGrand: { color: C.accentDeep },
+  sumLeft: { color: C.danger },
+  sumInput: {
+    backgroundColor: C.card, borderWidth: 1, borderColor: C.accent, borderRadius: R.sm,
+    paddingHorizontal: 8, paddingVertical: 6, fontSize: 18, fontWeight: '800', color: C.ink, minHeight: 40,
+  },
   stockList: {
     marginTop: 4, backgroundColor: C.card, borderWidth: 1, borderColor: C.line,
     borderRadius: R.md, ...shadow(2),

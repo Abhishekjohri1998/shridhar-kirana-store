@@ -187,12 +187,43 @@ which redraws (`setCalcBeat`), so the top line and C never read a stale state.
 **Build 113:** every label (customer QR, barcode) is its height plus `LABEL_GAP_MM` (1 mm) of blank
 paper, so a run of labels lands one per sticker. The label's content still fits the height typed.
 
-**Next build: lines grouped by category** (the shop's asking). A picked or scanned stock item puts
+**Build 114: lines grouped by category** (the shop's asking). A picked or scanned stock item puts
 its `category` on the line (`BillLine.category`, saved only beside a `stockItemId`); `pickStockItem`
 in both `useShop.tsx` then moves the line to just after the last other line of that category
 (`groupLineByCategory` in `stock.ts`), only when the category is new to the line. Uncategorised
 lines never move; typing over, NOS and handwriting drop it. Anything a caller does to the line by
 index goes BEFORE `pickStockItem` (pick sets a typed quantity first); after it, by itemId only.
+
+**Build 115** (the shop's list of 19-21 Dec):
+- **Bill details:** no Preview button (Print shows the bill first). Its room holds 📄 (quotation)
+  and 👁️ (hide item descriptions on the paper) as icon switches.
+- **Summary under the items** (customer bills only): Today's total, Old balance with its date,
+  Grand total (old balance in, whether or not it prints), Paid, Remaining. ✏️ makes Paid and
+  Remaining editable; typing Remaining sets Paid = old + today - remaining (`onLeftTyped`). Web: at
+  the top of `.cart`, NOT a `.bill-layout` grid child (the grid rows are named; a new child falls
+  to the bottom).
+- **This device's switches** (both `useShop`): `groupOn` (`shridhar.groupByCategory`, on unless
+  '0'; the 🗂 button beside 🧮; `pickStockItem` reads it through `groupRef`), `quoteOnly`
+  (`shridhar.quoteOnly`, Settings -> This device; every tab but a bill being edited becomes a
+  quotation, and 📄 is hidden).
+- **Camera:** stops after each read (`paused`, `onBarcodeScanned` undefined) until **Next**; the
+  scanned line's units as coloured chips (`onUnit` -> `stock.changeUnit`), and the quantity box.
+- **Units by size:** `unitSize`/`unitTone` in `stock.ts` (by price of one: light small, bright big)
+  colour the line's unit button (big) and every unit chip.
+- **Visits:** a payment or balance update moves `lastVisit` (`$max` in Mongo; file store), and
+  `withOldBalances` also lifts it to the newest payment (`Repo.lastPaidAt`) for old data. "Last in"
+  counts calendar days (`daysAgo` in `quiet.ts`; yesterday is "yesterday", not "today"), and shows
+  for customers with no bills too.
+- **Preferred name:** `Customer.preferredName` (create, edit via `customerPatch`, both stores);
+  `billingName` shows "Renu (Renuka Begur)" in the customer bar while billing; bills print the full
+  name; customer search finds it.
+- **History:** a payment row opens `PaymentDialog` (both apps): balance before/after and the slip.
+- **Quantity box** keeps a typed quantity with no rate yet (`line.qty !== 1`).
+- **PDF:** the line table is `PDF_TABLE_W` (430 pt) wide and centred, items 14 pt, totals 18 pt.
+- **Speed:** `writeParked` writes only open bills that changed (`writtenDrafts` WeakSet) and looks
+  for stale keys only when the list of bills changed; `useLiveDrafts` packs a bill once per version
+  (WeakMap) and sets `others` only when the list changed (a new array every 4 s redrew the Bill
+  screen under the pen).
 
 ## Rules that have cost real time before
 

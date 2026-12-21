@@ -15,6 +15,10 @@ import {
 
 /** What a stock suggestion fills a line with. */
 /** A line filled from stock, or -- with no stockItemId -- a typed name stock does not know, in NOS. */
+/** This device's switches (build 115). */
+const GROUP_KEY = 'shridhar.groupByCategory';
+const QUOTE_ONLY_KEY = 'shridhar.quoteOnly';
+
 export type StockPick = { nameEn: string; nameKn: string; unit: string; stockItemId?: string; rate: number; category?: string };
 import {
   ApiError, api, checkStoredPin, onLink, forgetPin, getBaseUrl, getToken, loadPerson, loadStoredConfig,
@@ -56,19 +60,34 @@ async function readParked(): Promise<Parked | null> {
   }
 }
 
+/*
+ * The open bills already written as they are now (build 115). A bill changes by being replaced, so
+ * one still in here is unchanged and is not written again: writing every open bill, handwriting and
+ * all, a second after any change made the tablet stall while a long bill was being written.
+ */
+const writtenDrafts = new WeakSet<Draft>();
+let writtenIds = '';
+
 async function writeParked(parked: Parked): Promise<void> {
   try {
     const ids = parked.list.map((d) => d.id);
+    const changed = parked.list.filter((d) => !writtenDrafts.has(d));
     await AsyncStorage.multiSet([
       [DRAFTS_KEY, JSON.stringify({ ids, activeId: parked.activeId })],
-      ...parked.list.map((d) => [DRAFT_KEY + d.id, JSON.stringify(d)] as [string, string]),
+      ...changed.map((d) => [DRAFT_KEY + d.id, JSON.stringify(d)] as [string, string]),
     ]);
-    // Bills that have been printed or closed since the last write.
-    const keys = await AsyncStorage.getAllKeys();
-    const stale = keys.filter(
-      (k) => k.startsWith(DRAFT_KEY) && !ids.includes(k.slice(DRAFT_KEY.length)),
-    );
-    if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+    for (const d of changed) writtenDrafts.add(d);
+    // Bills that have been printed or closed since the last write: looked for only when the list
+    // of open bills itself changed.
+    const idKey = ids.join(',');
+    if (idKey !== writtenIds) {
+      const keys = await AsyncStorage.getAllKeys();
+      const stale = keys.filter(
+        (k) => k.startsWith(DRAFT_KEY) && !ids.includes(k.slice(DRAFT_KEY.length)),
+      );
+      if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+      writtenIds = idKey;
+    }
   } catch {
     // Storage full or unavailable. A parked bill will not survive a restart; the one on screen
     // is untouched, which is the part that matters.
@@ -224,6 +243,12 @@ type Shop = {
   setHideNames: (value: boolean) => void;
   /** This bill shows the calculator keypad (build 105): per bill, not per device. */
   calcOn: boolean;
+  /** Lines kept grouped by stock category as items are picked (build 114; switch, build 115). Kept on this device. */
+  groupOn: boolean;
+  setGroupOn: (on: boolean) => void;
+  /** Every bill from this device is a quotation (build 115, Settings -> This device). */
+  quoteOnly: boolean;
+  setQuoteOnly: (on: boolean) => void;
   setCalcOn: (on: boolean) => void;
   /**
    * This tab is a quotation (an estimate, not a sale): Save and Print then record a quotation,
@@ -377,6 +402,31 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const note = active.note;
   const hideNames = active.hideNames === true;
   const calcOn = active.calc === true;
+  const [groupOn, setGroupOnState] = useState(true);
+  const [quoteOnly, setQuoteOnlyState] = useState(false);
+  useEffect(() => {
+    void AsyncStorage.multiGet([GROUP_KEY, QUOTE_ONLY_KEY]).then((pairs) => {
+      setGroupOnState(pairs[0]?.[1] !== '0');
+      setQuoteOnlyState(pairs[1]?.[1] === '1');
+    }).catch(() => undefined);
+  }, []);
+  const setGroupOn = useCallback((on: boolean) => {
+    setGroupOnState(on);
+    void AsyncStorage.setItem(GROUP_KEY, on ? '1' : '0').catch(() => undefined);
+  }, []);
+  const setQuoteOnly = useCallback((on: boolean) => {
+    setQuoteOnlyState(on);
+    void AsyncStorage.setItem(QUOTE_ONLY_KEY, on ? '1' : '0').catch(() => undefined);
+  }, []);
+  /*
+   * A quotation-only device (Dad's, build 115): whatever tab is showing becomes a quotation, unless it
+   * is a saved bill being edited -- that stays the bill it is.
+   */
+  useEffect(() => {
+    if (quoteOnly && active.kind !== 'quotation' && !active.editsBill) {
+      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined }));
+    }
+  }, [quoteOnly, active.id, active.kind, active.editsBill, patchActive]);
   const quotationMode = active.kind === 'quotation';
   const fromQuotation = active.fromQuotation ?? null;
   const editing = active.editsBill ?? null;
@@ -1409,6 +1459,8 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * Callers do anything else they do to this line BY INDEX before this, never after: once moved,
    * the index is another line's (useStockSuggest's pick sets a typed quantity first).
    */
+  const groupRef = useRef(groupOn);
+  groupRef.current = groupOn;
   const pickStockItem = useCallback((index: number, pick: StockPick) => {
     setCart((prev) => {
       const l = prev[index];
@@ -1426,7 +1478,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         rate: pick.rate,
         lastMode: 'text',
       };
-      return groupLineByCategory(next, index, before);
+      return groupRef.current ? groupLineByCategory(next, index, before) : next;
     });
   }, []);
 
@@ -1621,7 +1673,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, serverUrl, signedIn, locked, offline, loadState, refresh,
       settings, bills, today, cart, cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken: locked ? null : stockToken, stockOnly, signInPerson, switchUser, pinMode, setPinMode, keepStockToken, renewStockToken,
@@ -1636,7 +1688,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, serverUrl, signedIn, locked, offline, loadState, refresh, settings, bills, today, cart,
-      customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames, lang, t, receiptLabels,
+      customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken, stockOnly, signInPerson, switchUser, pinMode, keepStockToken, renewStockToken,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,

@@ -302,15 +302,17 @@ function screens() {
   const mobile = fs.readFileSync(path.join(ROOT, 'mobile', 'src', 'screens', 'BillScreen.tsx'), 'utf8');
   const web = fs.readFileSync(path.join(ROOT, 'client', 'src', 'pages', 'BillPage.tsx'), 'utf8');
   for (const [name, src] of [['tablet', mobile], ['web', web]]) {
-    check(name + ': no per-line eye', !src.includes('👁') && !src.includes('setLineHidden') && !src.includes('bill.hideLine'));
+    check(name + ': no per-line eye', !src.includes('setLineHidden') && !src.includes('bill.hideLine'));
+    // Build 115: the one 👁️ is the whole bill's "hide item descriptions" switch.
+    check(name + ': the eye hides the whole bill\'s descriptions', /shop\.setHideNames\(!shop\.hideNames\)[\s\S]{0,400}👁/.test(src));
     check(name + ': Enter on a picked name goes to the next line\'s name', /pickBest\(index, line, typed\)\.then\(\(\) => goToNextName\(index\)\)/.test(src));
     check(name + ': an already matched name too', /stock\.close\(\); goToNextName\(index\); return; \}\s*clearTyped/.test(src));
     {
       const at = src.indexOf('const submitName');
       check(name + ': Enter no longer goes to the quantity', !src.slice(at, at + 700).includes('goToQty'));
     }
-    check(name + ': an unpriced line shows an empty quantity, "1" as its hint',
-      src.includes("value={qtyText[line.itemId] ?? (line.rate > 0 ? String(line.qty) : '')}") && src.includes('placeholder="1"'));
+    check(name + ': an unpriced line shows an empty quantity, "1" as its hint, a typed one stays (build 115)',
+      src.includes("value={qtyText[line.itemId] ?? (line.rate > 0 || line.qty !== 1 ? String(line.qty) : '')}") && src.includes('placeholder="1"'));
     check(name + ': F4 goes to the top typed line showing', /nameShortcutLine\(rowBoxes\(\)/.test(src) && /lineHasInk\(cart\[i\]!\)/.test(src));
     check(name + ': F5-F8 ignore the cursor\'s line', /shortcutLine\(rowBoxes\(\), /.test(src) && !/shortcutLine\(\s*cursorAt/.test(src));
     check(name + ': no straight jump to the price from a name', !/submitName[\s\S]{0,600}prices\.current/.test((() => { const lf = src.replace(/\r\n/g, '\n'); const at = lf.indexOf('const submitName'); return lf.slice(at, lf.indexOf('\n  };', at)); })()));
@@ -852,7 +854,7 @@ function build114() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the category and groups the line', src.includes('return groupLineByCategory(next, index, before);') && src.includes('...(category ? { category } : {}),'));
+    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupLineByCategory(next, index, before) : next;') && src.includes('...(category ? { category } : {}),'));
     check(f + ': typing over a picked line drops its category', src.includes('const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;'));
   }
   for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
@@ -866,7 +868,82 @@ function build114() {
   check('web: the same', rd('client/src/pages/BillPage.tsx').includes("if (wanted === '' && newest && lineHasSomething(newest)) return;"));
 }
 
+/** Build 115: the shop's long list from 19-21 Dec. */
+function build115() {
+  console.log('\nBuild 115');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+
+  // Units by size, light to bright.
+  const units = [{ code: 'pc', price: 155 }, { code: 'box', price: 1510 }, { code: 'pkt', price: 600 }];
+  eq('unit sizes by price: piece small, box big', units.map((u) => shared.unitSize(units, u.code)), [0, 3, 2]);
+  eq('NOS has no size', shared.unitSize(units, 'NOS'), -1);
+  eq('one unit is small', shared.unitSize([{ code: 'kg', price: 50 }], 'kg'), 0);
+  check('a box is brighter than a piece', shared.unitTone(units, 'box').bg !== shared.unitTone(units, 'pc').bg && shared.unitTone(units, 'box').ink === '#ffffff');
+
+  // "Last in" by the calendar.
+  const now = new Date(2026, 11, 21, 9, 0);
+  eq('yesterday at 7 pm is 1 day ago, not today', shared.daysAgo(new Date(2026, 11, 20, 19, 0).toISOString(), now), 1);
+  eq('this morning is today', shared.daysAgo(new Date(2026, 11, 21, 8, 0).toISOString(), now), 0);
+  eq('no visit is null', shared.daysAgo(null, now), null);
+
+  // The preferred name.
+  eq('billing shows the preferred name, full name after', shared.billingName({ name: 'Renuka Begur', preferredName: 'Renu' }, 'en'), 'Renu (Renuka Begur)');
+  eq('no preferred name: the full name', shared.billingName({ name: 'Renuka Begur' }, 'en'), 'Renuka Begur');
+  check('found by the preferred name', shared.customerMatches({ name: 'Renuka Begur', phone: '', preferredName: 'Renu' }, 'renu'));
+
+  // Bill details: no Preview button; 📄 quotation and 👁️ descriptions; the summary under the items.
+  for (const [name, f] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
+    const src = rd(f);
+    check(name + ': no Preview button (Print shows the bill)', !src.includes("t('bill.preview')"));
+    check(name + ': 📄 switches the quotation', /shop\.setQuotationMode\(!shop\.quotationMode\)[\s\S]{0,300}📄/.test(src));
+    check(name + ': not on a quotation-only device', /shop\.quoteOnly \? null :/.test(src));
+    check(name + ': the summary: today, old balance, grand total, paid, remaining', ['sum.today', 'sum.old', 'sum.grand', 'sum.paid', 'sum.left'].every((k) => src.includes("t('" + k + "')")));
+    check(name + ': remaining typed sets paid', src.includes('const p = round2(walkIn + shop.cartTotal - n);') && src.includes('if (p >= 0) shop.setPaidInput(String(p));'));
+    check(name + ': editing only after ✏️', src.includes('sumEdit ?'));
+    check(name + ': the grouping switch', src.includes('shop.setGroupOn(!shop.groupOn)'));
+    check(name + ': units in their size\'s colour', src.includes('unitTone('));
+  }
+  // Paid / remaining interlinked: owed 210, today 290 -> remaining 100 means 400 paid.
+  {
+    const walkIn = 210, cartTotal = 290, left = 100;
+    eq('remaining 100 of 500: 400 paid', Math.round((walkIn + cartTotal - left) * 100) / 100, 400);
+  }
+
+  // The camera stops after a code until Next, and offers the units.
+  const cam = rd('mobile/src/components/CameraScan.tsx');
+  check('camera: no reads while stopped', cam.includes('onBarcodeScanned={paused ? undefined :') && cam.includes('if (paused) return;'));
+  check('camera: a read stops it', /last\.current = \{ code, at: now \};\s*setPaused\(true\);/.test(cam));
+  check('camera: Next starts it again', cam.includes("t('cam.next')") && /const next = \(\) => \{\s*last\.current = null;\s*setPaused\(false\);/.test(cam));
+  check('camera: the unit chips', cam.includes('onUnit(note.key, u.code)'));
+  check('tablet: the camera changes the line\'s unit', rd('mobile/src/screens/BillScreen.tsx').includes('stock.changeUnit(index, line, u);\n  };'));
+
+  // A quotation-only device, the grouping switch, kept per device.
+  for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
+    const src = rd(f);
+    check(f + ': a quotation-only device makes every tab a quotation, not a bill being edited', src.includes("if (quoteOnly && active.kind !== 'quotation' && !active.editsBill)"));
+    check(f + ': grouping on unless switched off', src.includes("!== '0'") && src.includes('GROUP_KEY'));
+  }
+  check('settings: the quotation-only switch, both apps', rd('mobile/src/screens/SettingsScreen.tsx').includes('shop.setQuoteOnly(v)') && rd('client/src/pages/SettingsPage.tsx').includes('shop.setQuoteOnly(e.target.checked)'));
+
+  // History: a payment opens.
+  check('history: a payment opens, tablet', rd('mobile/src/screens/HistoryScreen.tsx').includes('onPress={() => setOpenPay(row.pay)}'));
+  check('history: a payment opens, web', rd('client/src/pages/HistoryPage.tsx').includes('onClick={() => setOpenPay(pay)}'));
+
+  // Speed: open bills written only when changed; live bills packed once and redrawn only on a change.
+  const shopSrc = rd('mobile/src/lib/useShop.tsx');
+  check('tablet: only changed open bills are written', shopSrc.includes('const changed = parked.list.filter((d) => !writtenDrafts.has(d));'));
+  for (const f of ['mobile/src/lib/useLiveDrafts.ts', 'client/src/lib/useLiveDrafts.ts']) {
+    const src = rd(f);
+    check(f + ': a bill is packed once per version', src.includes('let p = packed.current.get(d);'));
+    check(f + ': the others redraw only on a change', src.includes('if (sig !== othersSig.current)'));
+  }
+
+  // The PDF: price near the item, bigger type.
+  check('pdf: a narrower table', typeof shared.PDF_TABLE_W === 'number' && shared.PDF_TABLE_W < 595 - 72);
+}
+
 async function main() {
+  build115();
   offlineFlag();
   build114();
   build111();
@@ -1009,6 +1086,22 @@ async function main() {
     eq('the same again records nothing', same.status + ' ' + same.body.payment, '200 null');
     eq('an unknown customer is a 404', (await call('/customers/nobody/set-balance', 'POST', { balance: 5 })).status, 404);
     eq('a balance that is not a number is refused', (await call('/customers/' + ravi.id + '/set-balance', 'POST', { balance: 'lots' })).status, 400);
+
+    // Build 115: a balance update or a payment is a visit; the preferred name is kept.
+    const renu = (await call('/customers', 'POST', { name: 'Renuka Begur', phone: '9000000779', preferredName: 'Renu' })).body;
+    eq('a preferred name is saved', renu.preferredName, 'Renu');
+    eq('no visit yet', renu.lastVisit ?? null, null);
+    await call('/customers/' + renu.id + '/set-balance', 'POST', { balance: 886 });
+    const listed = (await call('/customers')).body.find((c) => c.id === renu.id);
+    check('a balance update is a visit: in the list', !!listed.lastVisit && Date.now() - new Date(listed.lastVisit).getTime() < 60_000, String(listed.lastVisit));
+    const kept = (await call('/customers/' + renu.id, 'PUT', { name: 'Renuka Begur', phone: '9000000779' })).body;
+    eq('an older app saving without it keeps the preferred name', kept.preferredName, 'Renu');
+    const cleared = (await call('/customers/' + renu.id, 'PUT', { name: 'Renuka Begur', phone: '9000000779', preferredName: '' })).body;
+    check('and an empty one clears it', !cleared.preferredName, JSON.stringify(cleared.preferredName));
+    const paidAt = '2026-12-20T13:30:00.000Z';
+    await call('/customers/' + ravi.id + '/payments', 'POST', { amount: 10, at: paidAt });
+    const raviNow = (await call('/customers/' + ravi.id)).body.customer;
+    check('a payment is a visit too', raviNow.lastVisit >= paidAt, raviNow.lastVisit);
 
     console.log('\nThe total transaction in the customer list (build 110)');
     {

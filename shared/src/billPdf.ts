@@ -41,16 +41,23 @@ const M = 36;
 const RIGHT = PDF_PAGE_W - M;
 /** Room kept at the foot of every page for its page number. */
 const FOOT = 30;
+/*
+ * The table of lines (build 115): narrower than the page and centred, so an item's price sits
+ * close to it rather than a page-width away, in a bigger type. The shop's asking.
+ */
+export const PDF_TABLE_W = 430;
+const TL = (PDF_PAGE_W - PDF_TABLE_W) / 2;
+const TR = TL + PDF_TABLE_W;
 const COL = {
-  no: { x: M, w: 30 },
-  item: { x: M + 34, w: 250 },
-  qtyR: 392,
-  rateR: 466,
-  amountR: RIGHT - 4,
+  no: { x: TL, w: 28 },
+  item: { x: TL + 32, w: 206 },
+  qtyR: TL + 290,
+  rateR: TL + 356,
+  amountR: TR - 4,
 };
-const ITEM_SIZE = 11;
-const ITEM_LEAD = 14;
-const INK_ROW = 24;
+const ITEM_SIZE = 14;
+const ITEM_LEAD = 18;
+const INK_ROW = 28;
 const INK_PEN = 1.3;
 const GREY = '#666666';
 const RULE = '#d9d9d4';
@@ -182,14 +189,14 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   const rule = (yy: number, color = RULE, w = 0.6) => ops.push({ t: 'line', x1: M, y1: yy, x2: RIGHT, y2: yy, w, color });
 
   const tableHead = () => {
-    ops.push({ t: 'rect', x: M, y, w: RIGHT - M, h: 20, fill: HEAD_BAND });
-    const base = y + 14;
-    text(COL.no.x + COL.no.w / 2, base, labels.no, 10, { bold: true, align: 'center' });
-    text(COL.item.x, base, labels.item, 10, { bold: true });
-    text(COL.qtyR, base, labels.qty, 10, { bold: true, align: 'right' });
-    text(COL.rateR, base, labels.rate, 10, { bold: true, align: 'right' });
-    text(COL.amountR, base, labels.amount, 10, { bold: true, align: 'right' });
-    y += 20;
+    ops.push({ t: 'rect', x: TL, y, w: TR - TL, h: 24, fill: HEAD_BAND });
+    const base = y + 17;
+    text(COL.no.x + COL.no.w / 2, base, labels.no, 12, { bold: true, align: 'center' });
+    text(COL.item.x, base, labels.item, 12, { bold: true });
+    text(COL.qtyR, base, labels.qty, 12, { bold: true, align: 'right' });
+    text(COL.rateR, base, labels.rate, 12, { bold: true, align: 'right' });
+    text(COL.amountR, base, labels.amount, 12, { bold: true, align: 'right' });
+    y += 24;
   };
 
   const newPage = (withTable: boolean) => {
@@ -249,17 +256,17 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     });
     const inkH = stripFits.reduce((h, s) => h + s.h, 0);
     const textH = r.text.length ? r.text.length * ITEM_LEAD + 6 : 0;
-    const h = Math.max(20, inkH + textH);
+    const h = Math.max(26, inkH + textH);
     if (y + h > bottom) newPage(true);
 
-    if (i % 2 === 1) ops.push({ t: 'rect', x: M, y, w: RIGHT - M, h, fill: BAND });
+    if (i % 2 === 1) ops.push({ t: 'rect', x: TL, y, w: TR - TL, h, fill: BAND });
     // Number and figures level with the first line of the item.
     const firstH = stripFits[0]?.h ?? h;
     const base = stripFits.length || !r.text.length ? y + Math.min(firstH, h) / 2 + 4 : y + 4 + ITEM_SIZE;
-    text(COL.no.x + COL.no.w / 2, base, r.no, 10, { align: 'center', color: GREY });
-    text(COL.qtyR, base, r.qty, ITEM_SIZE, { align: 'right', maxW: 66 });
-    text(COL.rateR, base, r.rate, ITEM_SIZE, { align: 'right', maxW: 70 });
-    text(COL.amountR, base, r.amount, ITEM_SIZE, { align: 'right', bold: true, maxW: 86 });
+    text(COL.no.x + COL.no.w / 2, base, r.no, 12, { align: 'center', color: GREY });
+    text(COL.qtyR, base, r.qty, ITEM_SIZE, { align: 'right', maxW: 48 });
+    text(COL.rateR, base, r.rate, ITEM_SIZE, { align: 'right', maxW: 60 });
+    text(COL.amountR, base, r.amount, ITEM_SIZE, { align: 'right', bold: true, maxW: 66 });
 
     let top = y;
     stripFits.forEach((s, k) => {
@@ -274,7 +281,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     });
     r.text.forEach((line, k) => text(COL.item.x, top + 4 + ITEM_SIZE + k * ITEM_LEAD, line, ITEM_SIZE, { maxW: COL.item.w }));
     y += h;
-    ops.push({ t: 'line', x1: M, y1: y, x2: RIGHT, y2: y, w: 0.4, color: RULE });
+    ops.push({ t: 'line', x1: TL, y1: y, x2: TR, y2: y, w: 0.4, color: RULE });
   });
 
   // ---------------------------------------------------------------- totals
@@ -282,22 +289,22 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   const roundOff = round2(bill.roundOff ?? 0);
   const note = (bill.note ?? '').trim();
   const noteLines = note ? pdfWrap(labels.note + ': ' + note, 10, RIGHT - M, 6) : [];
-  const totalsH = 12 + (roundOff !== 0 ? 18 : 0) + 26 + (bill.showBalance ? 36 : 0)
+  const totalsH = 12 + (roundOff !== 0 ? 22 : 0) + 30 + (bill.showBalance ? 44 : 0)
     + (noteLines.length ? noteLines.length * 13 + 8 : 0) + (quotation ? 22 : 0) + 30;
   if (y + totalsH > bottom) newPage(false);
   y += 12;
   const kv = (left: string, right: string, size: number, bold = false) => {
-    text(340, y + size, left, size, { bold });
+    text(TR - 190, y + size, left, size, { bold });
     text(COL.amountR, y + size, right, size, { bold, align: 'right' });
     y += size + 7;
   };
-  if (roundOff !== 0) kv(labels.roundOff, (roundOff > 0 ? '+' : '') + money(roundOff), 11);
-  ops.push({ t: 'line', x1: 336, y1: y, x2: RIGHT, y2: y, w: 1, color: '#333333' });
+  if (roundOff !== 0) kv(labels.roundOff, (roundOff > 0 ? '+' : '') + money(roundOff), 13);
+  ops.push({ t: 'line', x1: TR - 194, y1: y, x2: TR, y2: y, w: 1, color: '#333333' });
   y += 4;
-  kv(labels.total, money(round2(bill.total + carried - round2(bill.advance ?? 0))), 15, true);
+  kv(labels.total, money(round2(bill.total + carried - round2(bill.advance ?? 0))), 18, true);
   if (bill.showBalance) {
-    kv(labels.paid, money(bill.paid), 11);
-    kv(labels.balance, money(bill.balance), 12, true);
+    kv(labels.paid, money(bill.paid), 14);
+    kv(labels.balance, money(bill.balance), 15, true);
   }
   if (noteLines.length) {
     y += 8;

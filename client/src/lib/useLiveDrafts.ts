@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  LIVE_HEARTBEAT_MS, LIVE_POLL_MS, draftForDevices, draftTotal, lineHasSomething, type LiveDraftEntry,
+  LIVE_HEARTBEAT_MS, LIVE_POLL_MS, draftForDevices, draftTotal, lineHasSomething, type Draft, type LiveDraft, type LiveDraftEntry,
 } from '@shridhar/shared';
 import { api } from './api';
 import { useShop } from './useShop';
@@ -18,6 +18,8 @@ export function useLiveDrafts() {
   const [moved, setMoved] = useState<string | null>(null);
   const device = useRef<string | null>(null);
   const sent = useRef(new Map<string, { json: string; at: number }>());
+  const packed = useRef(new WeakMap<Draft, { body: LiveDraft; json: string }>());
+  const othersSig = useRef('');
   const shopRef = useRef(shop);
   shopRef.current = shop;
   const deviceName = shop.t('live.website');
@@ -45,8 +47,15 @@ export function useLiveDrafts() {
         const mine = s.drafts.filter((d) => !d.editsBill && d.lines.some(lineHasSomething));
         const now = Date.now();
         for (const d of mine) {
-          const body = draftForDevices(d);
-          const json = JSON.stringify(body);
+          // Packed once per version of the bill (build 115): a bill changes by being replaced, so an
+          // unchanged one is not thinned and encoded again every few seconds.
+          let p = packed.current.get(d);
+          if (!p) {
+            const body = draftForDevices(d);
+            p = { body, json: JSON.stringify(body) };
+            packed.current.set(d, p);
+          }
+          const { body, json } = p;
           const was = sent.current.get(d.draftId);
           if (was && was.json === json && now - was.at < LIVE_HEARTBEAT_MS) continue;
           const r = await api.putLiveDraft({ device: me, deviceName: nameRef.current, total: draftTotal(d, step), draft: body });
@@ -60,7 +69,13 @@ export function useLiveDrafts() {
         }
         const got = await api.liveDrafts(me);
         if (!alive) return;
-        setOthers(got.drafts);
+        // Only when something changed (build 115): a new list every few seconds redrew the whole
+        // Bill screen, under the pen, for nothing.
+        const sig = got.drafts.map((x) => x.draftId + ':' + x.at + ':' + x.total).join('|');
+        if (sig !== othersSig.current) {
+          othersSig.current = sig;
+          setOthers(got.drafts);
+        }
         for (const t of got.taken) takenAway(t.draftId, t.by);
       } catch {
         // Offline, or an older server without /live: billing carries on as before.

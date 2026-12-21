@@ -678,6 +678,7 @@ export function SettingsScreen() {
 
         {hasWebPenSwitch() ? <WebPenSwitch /> : null}
         <PenStripSwitch />
+        <QuoteOnlySwitch />
 
         <View style={{ height: 10 }} />
         {shop.person ? (
@@ -906,6 +907,25 @@ function WebPenSwitch() {
       <View style={{ flex: 1 }}>
         <Text style={styles.switchLabel}>{t('set.webPen')}</Text>
         <Text style={styles.hint}>{t('set.webPenHint')}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Every bill from this device is a quotation (build 115): a device that only makes estimates. */
+function QuoteOnlySwitch() {
+  const shop = useShop();
+  const t = shop.t;
+  return (
+    <View style={styles.switchRow}>
+      <Switch
+        value={shop.quoteOnly}
+        onValueChange={(v) => shop.setQuoteOnly(v)}
+        trackColor={{ true: C.accent, false: C.line }}
+      />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.switchLabel}>{'📄 ' + t('set.quoteOnly')}</Text>
+        <Text style={styles.hint}>{t('set.quoteOnlyHint')}</Text>
       </View>
     </View>
   );

@@ -134,6 +134,8 @@ const customerBody = z.object({
   // Other names and town. Optional, no default: an older app that sends neither keeps them.
   aliases: z.array(z.string().max(80)).max(20).optional(),
   town: z.string().trim().max(60).optional(),
+  // What the shop calls them (build 115). Optional: an older app leaves it as it is.
+  preferredName: z.string().trim().max(60).optional(),
 });
 
 /**
@@ -155,6 +157,7 @@ const customerPatch = z.object({
   notes: z.string().trim().max(1000).optional(),
   aliases: z.array(z.string().max(80)).max(20).optional(),
   town: z.string().trim().max(60).optional(),
+  preferredName: z.string().trim().max(60).optional(),
 });
 
 /** Money received with no bill. */
@@ -343,8 +346,12 @@ api.put('/settings', handler(async (req, res) => {
  */
 async function withOldBalances(customers: Customer[], customerId?: string): Promise<Customer[]> {
   if (customers.length === 0) return customers;
-  const old = await getRepo().oldBalances(customerId);
-  return customers.map((c) => ({ ...c, oldBalance: old[c.id] ?? 0 }));
+  const [old, paid] = await Promise.all([getRepo().oldBalances(customerId), getRepo().lastPaidAt(customerId)]);
+  // Build 115: a payment or a balance update is a visit, also those taken before lastVisit followed them.
+  return customers.map((c) => {
+    const p = paid[c.id];
+    return { ...c, oldBalance: old[c.id] ?? 0, ...(p && (!c.lastVisit || p > c.lastVisit) ? { lastVisit: p } : {}) };
+  });
 }
 
 api.get('/customers', handler(async (_req, res) => {
@@ -514,6 +521,8 @@ api.put('/customers/:id', handler(async (req, res) => {
     notes: patch.notes ?? existing.notes ?? '',
     aliases: cleanAliases(patch.aliases) ?? existing.aliases ?? [],
     town: patch.town ?? existing.town ?? '',
+    // Build 115: what the shop calls them; '' clears it, left out keeps it.
+    preferredName: patch.preferredName ?? existing.preferredName ?? '',
   };
   if (!body.name && !body.nameKn && !body.phone) {
     throw new HttpError(400, 'Give the customer a name or a phone number');

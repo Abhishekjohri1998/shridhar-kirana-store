@@ -36,6 +36,20 @@ export function dismissInactive(
  * Customers not in for `days`: last bill before the cutoff, or no bill at all; longest gone
  * first (never-billed at the top).
  */
+/**
+ * How many calendar days ago `iso` was (build 115): 0 today, 1 yesterday, on the device's own
+ * clock. It counted whole 24-hour spans before, so someone in at 7 pm yesterday read "today" until
+ * 7 pm. Null with no date.
+ */
+export function daysAgo(iso: string | null | undefined, now = new Date()): number | null {
+  if (!iso) return null;
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return null;
+  const a = Date.UTC(then.getFullYear(), then.getMonth(), then.getDate());
+  const b = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((b - a) / 86_400_000));
+}
+
 export function notSeenFor<T extends Pick<Customer, 'lastVisit'>>(list: T[], days: number, now = new Date()): T[] {
   const cutoff = now.getTime() - days * 24 * 60 * 60 * 1000;
   const t = (c: T) => (c.lastVisit ? new Date(c.lastVisit).getTime() : -Infinity);

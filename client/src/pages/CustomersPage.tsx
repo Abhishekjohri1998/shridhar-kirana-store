@@ -26,6 +26,7 @@ import {
   whatsappNumber, customerTotal, customerTotals,
   paymentAsText, pickLang, type PaymentSlip,
   balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  daysAgo,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
@@ -40,9 +41,9 @@ import { CustomersIcon } from '../components/Icons';
 /** Where this device keeps the Customers screen's filter and sort. */
 const VIEW_KEY = 'shridhar.customerView';
 
+/** Calendar days since a visit (build 115): yesterday evening is 1, not 0. */
 function daysSince(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.floor((Date.now() - new Date(iso).getTime()) / (24 * 60 * 60 * 1000));
+  return daysAgo(iso);
 }
 
 export function CustomersPage() {
@@ -105,6 +106,8 @@ export function CustomersPage() {
       more: string[]; whatsapp: string;
       /** Other names as typed, separated by commas; and the town. */
       aliases: string; town: string;
+      /** What the shop calls them (build 115). */
+      preferred?: string;
       /** A new customer's old balance, as typed (build 101). */
       old?: string;
     } | null>(null);
@@ -312,6 +315,7 @@ export function CustomersPage() {
         notes: draft.notes.trim(),
         aliases: draft.aliases.split(/[,\n]/).map((a) => a.trim()).filter(Boolean),
         town: draft.town.trim(),
+        preferredName: (draft.preferred ?? '').trim(),
       });
       // A new customer who already owes: that much goes on their balance straight away.
       if (oldAmount > 0 && saved?.id) await api.addOldBalance(saved.id, { amount: oldAmount, note: '' });
@@ -522,12 +526,13 @@ export function CustomersPage() {
                   <span className="muted small">
                     {townOf(c) && view.sort !== 'town' ? townOf(c) + ' · ' : ''}
                     {c.phone || t('cs.noNumber')} ·{' '}
-                    {reachOut && c.billCount === 0
+                    {/* A visit with no bill (a payment, a balance update) still says when (build 115). */}
+                    {(reachOut && c.billCount === 0
                       ? t('cs.neverBilled')
                       : c.billCount === 0
                       ? t('cs.noBillsYet')
-                      : (c.billCount === 1 ? t('cs.oneBill') : t('cs.nBills', { n: c.billCount })) +
-                        (quiet == null ? '' : quiet === 0 ? t('cs.lastInToday') : t('cs.lastInDays', { n: quiet }))}
+                      : (c.billCount === 1 ? t('cs.oneBill') : t('cs.nBills', { n: c.billCount }))) +
+                        (quiet == null ? '' : quiet === 0 ? t('cs.lastInToday') : quiet === 1 ? t('cs.lastInYesterday') : t('cs.lastInDays', { n: quiet }))}
                   </span>
                 </span>
                 <span style={{ textAlign: 'right' }}>
@@ -611,6 +616,7 @@ export function CustomersPage() {
                     more: customerPhones(open.customer).slice(1),
                     whatsapp: open.customer.whatsapp ?? '',
                     aliases: (open.customer.aliases ?? []).join(', '),
+                    preferred: open.customer.preferredName ?? '',
                     town: open.customer.town ?? '',
                   })
                 }
@@ -943,6 +949,12 @@ export function CustomersPage() {
                 value={draft.address}
                 onChange={(e) => setDraft({ ...draft, address: e.target.value })}
               />
+            </div>
+            <div className="field">
+              <label htmlFor="c-preferred">{t('cs.preferredName')}</label>
+              <input id="c-preferred" className="input" value={draft.preferred ?? ''} maxLength={60}
+                onChange={(e) => setDraft({ ...draft, preferred: e.target.value })} />
+              <span className="muted small">{t('cs.preferredHint')}</span>
             </div>
             <div className="field">
               <label htmlFor="c-aliases">{t('cs.aliases')}</label>

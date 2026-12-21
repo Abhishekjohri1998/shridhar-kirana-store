@@ -80,11 +80,23 @@ console.log('\nHandwriting');
   const pages = S.billPdfPages(bill([line(1, { nameKn: '', ink, rate: 120 }), line(2, { nameKn: '', ink, rate: 30, given: true })]), settings);
   const inks = pages[0].ops.filter((o) => o.t === 'ink');
   eq('one drawing per written line', inks.length, 2);
-  check('inside the item column', inks.every((o) => o.x >= 70 && o.x + (380 - 10) * o.scale <= 70 + 250 + 1),
+  // Build 115: the table is narrower and centred; the item column starts 32 pt into it.
+  const itemX = (595 - S.PDF_TABLE_W) / 2 + 32;
+  check('inside the item column', inks.every((o) => o.x >= itemX && o.x + (380 - 10) * o.scale <= itemX + 206 + 1),
     JSON.stringify(inks.map((o) => [o.x, o.scale])));
   check('one size of writing for the bill', inks[0].scale === inks[1].scale);
   check('a ticked line gets its tick', texts(pages).includes('✓'));
   check('and its price', texts(pages).includes('120') && texts(pages).includes('30'));
+}
+
+{
+  // Build 115: an item's price close to it, in a bigger type.
+  const pages = S.billPdfPages(bill([line(1, { rate: 45 })]), settings);
+  const t = pages[0].ops.filter((o) => o.t === 'text');
+  const item = t.find((o) => o.x === (595 - S.PDF_TABLE_W) / 2 + 32 && o.size === 14);
+  const price = t.find((o) => o.text === '45' && o.align === 'right' && o.bold);
+  check('the item and its price in 14 pt', item && price && item.size === 14 && price.size === 14, JSON.stringify([item, price]));
+  check('the price within the narrower table, not at the page edge', price && price.x <= (595 + S.PDF_TABLE_W) / 2 && price.x < 520, price && String(price.x));
 }
 
 console.log('\nWords, Kannada, quotations, hidden names, balance');

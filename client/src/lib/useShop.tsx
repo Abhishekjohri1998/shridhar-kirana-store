@@ -11,6 +11,10 @@ import {
 
 /** What a stock suggestion fills a line with. */
 /** A line filled from stock, or -- with no stockItemId -- a typed name stock does not know, in NOS. */
+/** This device's switches (build 115). */
+const GROUP_KEY = 'shridhar.groupByCategory';
+const QUOTE_ONLY_KEY = 'shridhar.quoteOnly';
+
 export type StockPick = { nameEn: string; nameKn: string; unit: string; stockItemId?: string; rate: number; category?: string };
 import { ApiError, api, getToken, onLink, setToken } from './api';
 
@@ -208,6 +212,12 @@ type Shop = {
   setHideNames: (value: boolean) => void;
   /** This bill shows the calculator keypad (build 105): per bill, not per device. */
   calcOn: boolean;
+  /** Lines kept grouped by stock category as items are picked (build 114; switch, build 115). Kept on this device. */
+  groupOn: boolean;
+  setGroupOn: (on: boolean) => void;
+  /** Every bill from this device is a quotation (build 115, Settings -> This device). */
+  quoteOnly: boolean;
+  setQuoteOnly: (on: boolean) => void;
   setCalcOn: (on: boolean) => void;
   /**
    * This tab is a quotation (an estimate, not a sale): Save and Print then record a quotation,
@@ -334,6 +344,29 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const note = active.note;
   const hideNames = active.hideNames === true;
   const calcOn = active.calc === true;
+  const [groupOn, setGroupOnState] = useState(() => {
+    try { return localStorage.getItem(GROUP_KEY) !== '0'; } catch { return true; }
+  });
+  const [quoteOnly, setQuoteOnlyState] = useState(() => {
+    try { return localStorage.getItem(QUOTE_ONLY_KEY) === '1'; } catch { return false; }
+  });
+  const setGroupOn = useCallback((on: boolean) => {
+    setGroupOnState(on);
+    try { localStorage.setItem(GROUP_KEY, on ? '1' : '0'); } catch { /* this visit only */ }
+  }, []);
+  const setQuoteOnly = useCallback((on: boolean) => {
+    setQuoteOnlyState(on);
+    try { localStorage.setItem(QUOTE_ONLY_KEY, on ? '1' : '0'); } catch { /* this visit only */ }
+  }, []);
+  /*
+   * A quotation-only device (Dad's, build 115): whatever tab is showing becomes a quotation, unless it
+   * is a saved bill being edited -- that stays the bill it is.
+   */
+  useEffect(() => {
+    if (quoteOnly && active.kind !== 'quotation' && !active.editsBill) {
+      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined }));
+    }
+  }, [quoteOnly, active.id, active.kind, active.editsBill, patchActive]);
   const quotationMode = active.kind === 'quotation';
   const fromQuotation = active.fromQuotation ?? null;
   const editing = active.editsBill ?? null;
@@ -1104,6 +1137,8 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * Callers do anything else they do to this line BY INDEX before this, never after: once moved,
    * the index is another line's (useStockSuggest's pick sets a typed quantity first).
    */
+  const groupRef = useRef(groupOn);
+  groupRef.current = groupOn;
   const pickStockItem = useCallback((index: number, pick: StockPick) => {
     setCart((prev) => {
       const l = prev[index];
@@ -1121,7 +1156,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         rate: pick.rate,
         lastMode: 'text',
       };
-      return groupLineByCategory(next, index, before);
+      return groupRef.current ? groupLineByCategory(next, index, before) : next;
     });
   }, []);
 
@@ -1324,7 +1359,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart,
       cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
@@ -1338,7 +1373,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
-      paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, setBillHideNames, lang, t, receiptLabels,
+      paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,

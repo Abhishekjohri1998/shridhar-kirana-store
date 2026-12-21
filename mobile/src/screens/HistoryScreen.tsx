@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { historyView, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
 import { api } from '../lib/api';
 import { BillDialog } from '../components/BillDialog';
+import { PaymentDialog } from '../components/PaymentDialog';
 import { QuotationDialog } from '../components/QuotationDialog';
 import { Empty } from '../components/ui';
 import { useShop } from '../lib/useShop';
@@ -13,6 +14,8 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
   const shop = useShop();
   const t = shop.t;
   const [open, setOpen] = useState<Bill | null>(null);
+  /** A payment tapped in the list (build 115): its details and slip. */
+  const [openPay, setOpenPay] = useState<Payment | null>(null);
   /** Bills (and money received), or the quotations, which are never sales. */
   const [showing, setShowing] = useState<'bills' | 'quotations'>('bills');
   const [quotations, setQuotations] = useState<Quotation[] | null>(null);
@@ -128,7 +131,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
         <ActivityIndicator style={{ marginTop: 24 }} color={C.accent} accessibilityLabel={t('hist.loadingBills')} />
       ) : view.body === 'none' ? null : (
         rows.map((row) => row.kind === 'pay' ? (
-          <View key={row.pay.id} style={styles.row}>
+          <Pressable key={row.pay.id} style={styles.row} onPress={() => setOpenPay(row.pay)}>
             <View style={{ flex: 1 }}>
               <Text style={styles.no}>{row.pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</Text>
               <Text style={styles.when}>
@@ -138,7 +141,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
               </Text>
             </View>
             <Text style={styles.total}>{row.pay.cancelled ? '—' : money(Math.abs(row.pay.amount))}</Text>
-          </View>
+          </Pressable>
         ) : (({ bill }) => (
           <Pressable key={bill.no} style={styles.row} onPress={() => setOpen(bill)}>
             <View style={{ flex: 1 }}>
@@ -156,6 +159,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
       )}
 
       <BillDialog bill={open} onClose={() => setOpen(null)} onOpenBill={onOpenBill} />
+      <PaymentDialog payment={openPay} onClose={() => setOpenPay(null)} />
       <QuotationDialog
         quotation={openQuote}
         onClose={() => setOpenQuote(null)}

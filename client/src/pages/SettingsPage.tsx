@@ -705,6 +705,19 @@ export function SettingsPage() {
 
       <section className="card stack">
         <h2 className="section-title">{t('set.deviceSection')}</h2>
+        {/* A computer that only makes estimates (build 115): every bill on it is a quotation. */}
+        <label className="row" style={{ cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={shop.quoteOnly}
+            onChange={(e) => shop.setQuoteOnly(e.target.checked)}
+            style={{ width: 20, height: 20 }}
+          />
+          <span className="grow">
+            <span style={{ display: 'block' }}>📄 {t('set.quoteOnly')}</span>
+            <span className="muted small">{t('set.quoteOnlyHint')}</span>
+          </span>
+        </label>
         <button className="btn plain" onClick={shop.signOut}>{t('set.signOut')}</button>
       </section>
 

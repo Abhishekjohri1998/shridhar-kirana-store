@@ -157,8 +157,19 @@ export function customerName(c: { name: string; nameKn?: string }, lang: Lang): 
   return pickLang(c.name, c.nameKn, lang);
 }
 
+/**
+ * How a customer is shown while billing (build 115): the name the shop calls them, when one is
+ * set, with their full name after it; else their full name. Bills still print the full name.
+ */
+export function billingName(c: { name: string; nameKn?: string; preferredName?: string }, lang: Lang): string {
+  const full = customerName(c, lang);
+  const called = (c.preferredName ?? '').trim();
+  if (!called) return full;
+  return full && full.toLocaleLowerCase() !== called.toLocaleLowerCase() ? called + ' (' + full + ')' : called;
+}
+
 export function customerMatches(
-  c: { name: string; nameKn?: string; phone: string; phones?: string[]; aliases?: string[] },
+  c: { name: string; nameKn?: string; phone: string; phones?: string[]; aliases?: string[]; preferredName?: string },
   query: string,
 ): boolean {
   const typed = String(query ?? '').trim();
@@ -181,7 +192,7 @@ export function customerMatches(
   // Both names, if there are two. A customer entered in Kannada and searched for in English has
   // to be found by either, or the second box would make people harder to find rather than easier.
   // And every other name they go by ("Ravi Anna", "Bakery Ravi"), searched exactly like the name.
-  for (const name of [c.name, c.nameKn ?? '', ...(c.aliases ?? [])]) {
+  for (const name of [c.name, c.nameKn ?? '', c.preferredName ?? '', ...(c.aliases ?? [])]) {
     if (!name) continue;
     const words = name.split(/\s+/).filter(Boolean);
     if (name.toLowerCase().startsWith(lower)) return true;

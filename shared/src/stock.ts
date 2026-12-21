@@ -174,6 +174,35 @@ export function categoryHeads(items: readonly { category?: unknown }[]): (string
   });
 }
 
+/**
+ * How big a unit is among its item's units (build 115), 0 the smallest to 3 the biggest, judged by
+ * the price of one: a box costs more than a piece. -1 when the unit is not among them (NOS, or the
+ * units are not loaded yet). An item with one unit has it at 0.
+ */
+export function unitSize(units: readonly { code: string; price: number }[], code: string | undefined): number {
+  const me = units.find((u) => u.code === code);
+  if (!me) return -1;
+  const prices = [...new Set(units.map((u) => u.price))].sort((a, b) => a - b);
+  if (prices.length <= 1) return 0;
+  return Math.round((prices.indexOf(me.price) / (prices.length - 1)) * 3);
+}
+
+/**
+ * The colours for a unit of each size (build 115): light for small units, bright for big ones, so a
+ * box is never taken for a piece. Index by unitSize; [4] is for a unit of unknown size.
+ */
+export const UNIT_TONES: readonly { bg: string; border: string; ink: string }[] = [
+  { bg: '#eaf2ff', border: '#bcd3fb', ink: '#1f4f9c' },
+  { bg: '#e3f6e9', border: '#aee0bf', ink: '#17663a' },
+  { bg: '#ffe3a8', border: '#f0b93f', ink: '#6e4300' },
+  { bg: '#ff6f1a', border: '#e55a05', ink: '#ffffff' },
+  { bg: '#f1ece2', border: '#d3cabb', ink: '#3d3830' },
+];
+export function unitTone(units: readonly { code: string; price: number }[], code: string | undefined) {
+  const size = unitSize(units, code);
+  return UNIT_TONES[size < 0 ? 4 : size]!;
+}
+
 /** A line's category as compared: trimmed, spaces tidied, case ignored; '' when it has none. */
 export function categoryKey(category: string | null | undefined): string {
   return typeof category === 'string' ? category.replace(/\s+/g, ' ').trim().toLocaleLowerCase() : '';

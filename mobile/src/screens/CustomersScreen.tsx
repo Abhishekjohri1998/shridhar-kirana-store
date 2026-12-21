@@ -7,6 +7,7 @@ import {
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, customerTotal, customerTotals, type PaymentSlip,
   balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  daysAgo,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { DateTimeField } from '../components/DateTimeField';
@@ -23,9 +24,9 @@ import { CustomersIcon } from '../components/Icons';
 /** Where this device keeps the Customers screen's filter and sort. */
 const VIEW_KEY = 'shridhar.customerView';
 
+/** Calendar days since a visit (build 115): yesterday evening is 1, not 0. */
 function daysSince(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.floor((Date.now() - new Date(iso).getTime()) / (24 * 60 * 60 * 1000));
+  return daysAgo(iso);
 }
 
 export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) {
@@ -45,6 +46,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       more: string[]; whatsapp: string;
       /** Other names as typed, separated by commas; and the town. */
       aliases: string; town: string;
+      /** What the shop calls them (build 115). */
+      preferred?: string;
     } | null>(null);
   /** The "Receive payment" form, open for the customer being looked at. */
   /**
@@ -153,6 +156,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
         notes: draft.notes.trim(),
         aliases: draft.aliases.split(/[,\n]/).map((a) => a.trim()).filter(Boolean),
         town: draft.town.trim(),
+        preferredName: (draft.preferred ?? '').trim(),
       });
       // A new customer who already owes: that much goes on their balance straight away.
       if (oldAmount > 0 && saved?.id) await api.addOldBalance(saved.id, { amount: oldAmount, note: '' });
@@ -504,10 +508,11 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               (townOf(c) && view.sort !== 'town' ? townOf(c) + ' · ' : '') +
               (c.phone || t('cs.noNumber')) +
               ' · ' +
+              // A visit with no bill (a payment, a balance update) still says when (build 115).
               (c.billCount === 0
                 ? (reachOut ? t('cs.neverBilled') : t('cs.noBillsYet'))
-                : (c.billCount === 1 ? t('cs.oneBill') : t('cs.nBills', { n: c.billCount })) +
-                  (quiet == null ? '' : quiet === 0 ? t('cs.lastInToday') : t('cs.lastInDays', { n: quiet })));
+                : (c.billCount === 1 ? t('cs.oneBill') : t('cs.nBills', { n: c.billCount }))) +
+                (quiet == null ? '' : quiet === 0 ? t('cs.lastInToday') : quiet === 1 ? t('cs.lastInYesterday') : t('cs.lastInDays', { n: quiet }));
             const who = customerName(c, shop.lang) || c.phone || t('cs.unnamed');
             const wa = whatsappNumber(c);
             return (
@@ -591,6 +596,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                     more: customerPhones(open.customer).slice(1),
                     whatsapp: open.customer.whatsapp ?? '',
                     aliases: (open.customer.aliases ?? []).join(', '),
+                    preferred: open.customer.preferredName ?? '',
                     town: open.customer.town ?? '',
                   })
               }
@@ -1035,6 +1041,13 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               keyboardType="phone-pad"
               hint={t('cust.whatsappHint')}
               onChangeText={(whatsapp) => setDraft((d) => (d ? { ...d, whatsapp } : d))}
+            />
+            <Field
+              label={t('cs.preferredName')}
+              value={draft.preferred ?? ''}
+              maxLength={60}
+              hint={t('cs.preferredHint')}
+              onChangeText={(preferred) => setDraft((d) => (d ? { ...d, preferred } : d))}
             />
             <Field
               label={t('cs.aliases')}

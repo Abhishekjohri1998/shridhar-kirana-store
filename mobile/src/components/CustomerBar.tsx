@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { checkCustomer, customerName, customerPhones, customerTotal, money, type Customer } from '@shridhar/shared';
-import { customerFocusPlan, type CustomerField } from '@shridhar/shared';
+import { billingName, customerFocusPlan, type CustomerField } from '@shridhar/shared';
 import { Button, ErrorText } from './ui';
 import { api } from '../lib/api';
 import { useShop } from '../lib/useShop';
@@ -137,7 +137,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
       ? { ...shop.customer, balance: shop.editing.previousBalance }
       : shop.customer;
     // In the language picked in Settings, else the other one, else their number (build 110).
-    const named = customerName(c, shop.lang);
+    const named = billingName(c, shop.lang);
     return (
       <View style={styles.chip}>
         {/* One line, because this strip is pinned above the totals now and every millimetre it
@@ -183,7 +183,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
             {matches.map((m) => (
               <Pressable key={m.id} style={styles.suggestion} onPress={() => attach(m)}>
                 <Text style={{ flex: 1, color: C.ink }} numberOfLines={1}>
-                  {customerName(m, shop.lang) || t('cust.unnamed')}
+                  {billingName(m, shop.lang) || t('cust.unnamed')}
                   {m.phone ? <Text style={styles.small}> · {customerPhones(m).join(', ')}</Text> : null}
                 </Text>
                 <Text style={styles.small}>

@@ -27,6 +27,7 @@ type CustomerRow = {
   /** Other names and town; absent on rows written before they existed. */
   aliases?: string[];
   town?: string;
+  preferredName?: string;
   since: string;
   totalBilled: number;
   totalPaid: number;
@@ -399,7 +400,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       return row ? toCustomer(row) : null;
     },
 
-    upsertCustomer({ id, name, nameKn, phone, phones, address, notes, whatsapp, aliases, town }) {
+    upsertCustomer({ id, name, nameKn, phone, phones, address, notes, whatsapp, aliases, town, preferredName }) {
       return serial(async () => {
         const contacts = contactsOf({ phone, phones, whatsapp });
         const digits = contacts.phone;
@@ -421,6 +422,10 @@ export async function createFileRepo(dir: string): Promise<Repo> {
           existing.notes = notes ?? '';
           if (aliases !== undefined) existing.aliases = aliases;
           if (town !== undefined) existing.town = town;
+          if (preferredName !== undefined) {
+            if (preferredName) existing.preferredName = preferredName;
+            else delete existing.preferredName;
+          }
           await flush();
           return toCustomer(existing);
         }
@@ -436,6 +441,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
           notes: notes ?? '',
           ...(aliases?.length ? { aliases } : {}),
           ...(town ? { town } : {}),
+          ...(preferredName ? { preferredName } : {}),
           since: new Date().toISOString(),
           totalBilled: 0,
           totalPaid: 0,
@@ -481,6 +487,8 @@ export async function createFileRepo(dir: string): Promise<Repo> {
           ...(kind ? { kind } : {}),
         };
         row.totalPaid = round2(row.totalPaid + payment.amount);
+        // A payment or a balance update is a visit (build 115): the list's "last in" follows it.
+        if (!row.lastVisit || payment.at > row.lastVisit) row.lastVisit = payment.at;
         db.payments.push(payment);
         await flush();
         return { ...payment };
@@ -515,6 +523,15 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         if (p.kind !== 'oldBalance' || p.cancelled) continue;
         if (customerId && p.customerId !== customerId) continue;
         out[p.customerId] = round2((out[p.customerId] ?? 0) - p.amount);
+      }
+      return out;
+    },
+
+    async lastPaidAt(customerId) {
+      const out: Record<string, string> = {};
+      for (const p of db.payments) {
+        if (p.cancelled || (customerId && p.customerId !== customerId)) continue;
+        if (!out[p.customerId] || p.at > out[p.customerId]!) out[p.customerId] = p.at;
       }
       return out;
     },

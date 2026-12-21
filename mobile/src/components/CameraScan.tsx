@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeType } from 'expo-camera';
-import type { MsgKey } from '@shridhar/shared';
+import { unitTone, type MsgKey } from '@shridhar/shared';
 import { C, R } from '../theme';
 
 /*
@@ -19,7 +19,7 @@ const SAME_CODE_MS = 2500;
 type Translate = (key: MsgKey, vars?: Record<string, string | number>) => string;
 
 export function CameraScan({
-  visible, onCode, onClose, note, onQty, t,
+  visible, onCode, onClose, note, onQty, units, unit, onUnit, t,
 }: {
   visible: boolean;
   onCode: (code: string) => void;
@@ -28,8 +28,17 @@ export function CameraScan({
   note: { text: string; bad?: boolean; key?: string; qty?: number } | null;
   /** The quantity of the line just scanned, changed here (build 111). */
   onQty?: (key: string, qty: number) => void;
+  /** The scanned line's units and the one it is in now (build 115), to change it here. */
+  units?: readonly { code: string; label?: string; labelKn?: string; price: number }[];
+  unit?: string;
+  onUnit?: (key: string, code: string) => void;
   t: Translate;
 }) {
+  /*
+   * Build 115: one code at a time. After a read the camera stops reading until Next, so a second
+   * packet in the frame while the shopkeeper sets the quantity is not counted as well.
+   */
+  const [paused, setPaused] = useState(false);
   const [permission, ask] = useCameraPermissions();
   const [light, setLight] = useState(false);
   const last = useRef<{ code: string; at: number } | null>(null);
@@ -43,15 +52,23 @@ export function CameraScan({
 
   useEffect(() => {
     if (!visible) { setLight(false); return; }
+    setPaused(false);
     last.current = null;
     if (permission && !permission.granted && permission.canAskAgain) void ask();
   }, [visible, permission?.granted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const read = (code: string) => {
+    if (paused) return;
     const now = Date.now();
     if (!code || (last.current && last.current.code === code && now - last.current.at < SAME_CODE_MS)) return;
     last.current = { code, at: now };
+    setPaused(true);
     onCode(code);
+  };
+  /** Next: read again. The same code may be read again now -- it is the next packet of it. */
+  const next = () => {
+    last.current = null;
+    setPaused(false);
   };
 
   return (
@@ -63,7 +80,7 @@ export function CameraScan({
             facing="back"
             enableTorch={light}
             barcodeScannerSettings={{ barcodeTypes: CODES }}
-            onBarcodeScanned={(r) => read(String(r.data ?? '').trim())}
+            onBarcodeScanned={paused ? undefined : (r) => read(String(r.data ?? '').trim())}
           />
         ) : (
           <View style={styles.center}>
@@ -85,6 +102,27 @@ export function CameraScan({
         <View style={styles.bottom}>
           {note ? (
             <Text style={[styles.note, note.bad ? styles.noteBad : null]} numberOfLines={2}>{note.text}</Text>
+          ) : null}
+          {/* Its unit (build 115): the line's units, each in its size's colour. */}
+          {note?.key && onUnit && units && units.length > 1 ? (
+            <View style={styles.unitRow}>
+              {units.map((u) => {
+                const tone = unitTone(units, u.code);
+                const on = u.code === unit;
+                return (
+                  <Pressable
+                    key={u.code}
+                    style={[styles.unitChip, { backgroundColor: tone.bg, borderColor: on ? '#ffffff' : tone.border }, on && styles.unitChipOn]}
+                    onPress={() => { if (note.key) onUnit(note.key, u.code); }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={t('cam.unit') + ' ' + (u.label || u.code)}
+                  >
+                    <Text style={[styles.unitChipText, { color: tone.ink }]}>{u.label || u.code}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           ) : null}
           {/* How many of what was just scanned: one less, typed, one more (build 111). */}
           {note?.key && note.qty != null && onQty ? (
@@ -114,6 +152,16 @@ export function CameraScan({
             <Pressable style={[styles.btn, styles.plain, light ? styles.on : null]} onPress={() => setLight(!light)}>
               <Text style={[styles.btnText, styles.plainText, light ? styles.onText : null]}>🔦 {t('cam.light')}</Text>
             </Pressable>
+            {/* Stopped after a read (build 115): Next reads the next code. */}
+            {paused ? (
+              <Pressable style={[styles.btn, styles.nextBtn]} onPress={next} accessibilityRole="button">
+                <Text style={styles.btnText}>{t('cam.next') + ' ›'}</Text>
+              </Pressable>
+            ) : (
+              <View style={[styles.btn, styles.plain]}>
+                <Text style={[styles.btnText, styles.plainText]}>{t('cam.scanning')}</Text>
+              </View>
+            )}
             <Pressable style={styles.btn} onPress={onClose}>
               <Text style={styles.btnText}>{t('cam.done')}</Text>
             </Pressable>
@@ -144,6 +192,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: R.sm, overflow: 'hidden', maxWidth: 640,
   },
   noteBad: { color: C.danger, backgroundColor: C.dangerWash },
+  unitRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, maxWidth: 640 },
+  unitChip: { minWidth: 72, paddingHorizontal: 16, paddingVertical: 10, borderRadius: R.sm, borderWidth: 2, alignItems: 'center' },
+  unitChipOn: { borderWidth: 4 },
+  unitChipText: { fontSize: 18, fontWeight: '800' },
+  nextBtn: { backgroundColor: '#1f6fd1', minWidth: 160 },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   qtyStep: { width: 56, height: 52, borderRadius: R.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.92)' },
   qtyStepText: { fontSize: 28, fontWeight: '800', color: C.ink },

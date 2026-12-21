@@ -1991,3 +1991,26 @@ select.input {
 
 /* A bill open on another device (build 111): who and what, then View and Take over. */
 .live-row { gap: 8px; align-items: center; }
+
+/* Build 115: the line's unit, big and in its size's colour; the bill's icon switches. */
+.stock-unit.unit-big {
+  min-width: 48px; padding: 6px 10px; font-size: 1rem; font-weight: 800;
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+}
+.icon-toggle { min-width: 52px; font-size: 1.35rem; padding-left: 10px; padding-right: 10px; }
+.icon-toggle.on { background: var(--brand-wash); border-color: var(--brand-600); }
+.icon-toggle.struck { opacity: 0.55; }
+/* Build 115: the customer's figures under the items. */
+.sum-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 12px; margin: 8px 0;
+  background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.sum-cell { display: flex; flex-direction: column; min-width: 92px; flex: 1; }
+.sum-label { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-500); }
+.sum-cell strong { font-size: 1.15rem; }
+.sum-grand { color: var(--brand-700, #1d5c3a); }
+.sum-left { color: var(--danger, #b3261e); }
+.sum-input { max-width: 130px; font-weight: 800; font-size: 1.05rem; padding: 4px 8px; }
+.sum-input.bad { border-color: var(--danger, #b3261e); background: #fdeceb; }
+.calc-bill-toggle { white-space: nowrap; }
+.sum-row { margin: 0 0 10px; }

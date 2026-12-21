@@ -17,7 +17,7 @@ import {
   roundedLineAmount, roundLines,
   lineName,
   slipTailPadding,
-  carriedBalance, advanceFor, dayInput, editedBillDate, localInput, parseDayInput, customerIdFromScan, liveDraftBill, type LiveDraftEntry, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
+  carriedBalance, advanceFor, dayInput, editedBillDate, localInput, parseDayInput, customerIdFromScan, unitTone, liveDraftBill, type LiveDraftEntry, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode,
   dateStamp,
   type Bill,
   type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
@@ -85,6 +85,12 @@ function ScrollPad({ target }: { target: React.RefObject<HTMLOListElement | null
       <span /><span /><span /><span /><span />
     </div>
   );
+}
+
+/** A unit in its size's colour (build 115): light for small units, bright for big ones. */
+function toneCss(units: readonly { code: string; price: number }[], code: string | undefined) {
+  const tone = unitTone(units, code);
+  return { background: tone.bg, borderColor: tone.border, color: tone.ink };
 }
 
 export function BillPage() {
@@ -556,6 +562,25 @@ export function BillPage() {
     : 0;
 
   /*
+   * The summary under the items (build 115): the grand total as the customer owes it -- old balance
+   * in whether or not it prints -- and Paid / Remaining, which change each other while ✏️ is on.
+   */
+  const sumGrand = round2(shop.cartTotal + Math.max(walkIn, 0) - advance);
+  const [sumEdit, setSumEdit] = useState(false);
+  const [leftText, setLeftText] = useState<string | null>(null);
+  const [leftBad, setLeftBad] = useState(false);
+  useEffect(() => { setSumEdit(false); setLeftText(null); setLeftBad(false); }, [shop.activeDraftId]);
+  const onLeftTyped = (v: string) => {
+    setLeftText(v);
+    const n = Number(v.replace(/[₹,\s]/g, ''));
+    if (v.trim() === '' || !Number.isFinite(n)) { setLeftBad(false); return; }
+    // Remaining = what they owed + today - paid, so paid is the rest.
+    const p = round2(walkIn + shop.cartTotal - n);
+    setLeftBad(p < 0);
+    if (p >= 0) shop.setPaidInput(String(p));
+  };
+
+  /*
    * What the customer is actually being asked for: today's lines plus whatever they already
    * owed. cartTotal stays the lines alone -- it is what the server stores as the bill's own
    * total and what buildReceipt is handed, and buildReceipt adds the carried balance itself.
@@ -979,6 +1004,10 @@ export function BillPage() {
         <button type="button" className={'btn plain calc-bill-toggle' + (calcOn ? ' on' : '')} aria-pressed={calcOn} onClick={() => setCalcOn(!calcOn)}>
           🧮 {t('calc.bill')}
         </button>
+        {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
+        <button type="button" className={'btn plain calc-bill-toggle' + (shop.groupOn ? ' on' : '')} aria-pressed={shop.groupOn} onClick={() => shop.setGroupOn(!shop.groupOn)}>
+          🗂 {t('bill.groupOn')}
+        </button>
         {/* Bills open on the shop's other devices (build 111): only when there are some. */}
         {live.others.length > 0 ? (
           <button type="button" className="btn plain calc-bill-toggle on" onClick={() => { setLiveView(null); setLiveOpen(true); }}>
@@ -1187,7 +1216,8 @@ export function BillPage() {
                             aria-label={t('stock.qtyOf', { n: index + 1 })}
                             // Empty on the way in, the old figure showing faintly, so a fresh one
                             // is typed rather than deleted first. Left empty, the old one stays.
-                            value={qtyText[line.itemId] ?? (line.rate > 0 ? String(line.qty) : '')}
+                            // Shown whenever it is not the plain 1 (build 115): 5 typed with no rate yet stays 5.
+                            value={qtyText[line.itemId] ?? (line.rate > 0 || line.qty !== 1 ? String(line.qty) : '')}
                             placeholder="1"
                             onFocus={() => {
                               setQtyText((prev) => ({ ...prev, [line.itemId]: '' }));
@@ -1218,7 +1248,8 @@ export function BillPage() {
                             <button
                               ref={(el) => { units.current[line.itemId] = el; }}
                               type="button"
-                              className="stock-unit"
+                              className="stock-unit unit-big"
+                              style={toneCss(stock.unitsFor(line), line.unit)}
                               aria-label={t('stock.unitOf', { n: index + 1 })}
                               aria-expanded={unitMenu === line.itemId}
                               onClick={() => {
@@ -1325,6 +1356,7 @@ export function BillPage() {
                                       key={u.code}
                                       type="button"
                                       className="pay-all stock-chip"
+                                      style={toneCss(item.units, u.code)}
                                       aria-label={t('stock.pick', {
                                         name: lineName(item, shop.lang), unit: label, price: money(u.price),
                                       })}
@@ -1451,6 +1483,45 @@ export function BillPage() {
       /> : null}
 
       <div className="cart">
+        {/* The customer's figures under the items (build 115), so nobody types them in as lines. */}
+        {shop.customer && !shop.quotationMode ? (
+          <div className="sum-row" aria-label={t('sum.grand')}>
+            <span className="sum-cell"><span className="sum-label">{t('sum.today')}</span><strong>{money(shop.cartTotal)}</strong></span>
+            {walkIn > 0 ? (
+              <span className="sum-cell">
+                <span className="sum-label">{t('sum.old') + (shop.customerBalanceAt ? ' ' + dateStamp(shop.customerBalanceAt) : '')}</span>
+                <strong>{money(walkIn)}</strong>
+              </span>
+            ) : null}
+            {advance > 0 ? (
+              <span className="sum-cell"><span className="sum-label">{t('sum.advance')}</span><strong>-{money(advance)}</strong></span>
+            ) : null}
+            <span className="sum-cell"><span className="sum-label">{t('sum.grand')}</span><strong className="sum-grand">{money(sumGrand)}</strong></span>
+            <span className="sum-cell">
+              <span className="sum-label">{t('sum.paid')}</span>
+              {sumEdit ? (
+                <input className="input sum-input" inputMode="decimal" aria-label={t('sum.paid')} value={paid} placeholder="0"
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => { setLeftText(null); shop.setPaidInput(e.target.value); }} />
+              ) : <strong>{paidValid ? money(paidAmount) : '—'}</strong>}
+            </span>
+            <span className="sum-cell">
+              <span className="sum-label">{t('sum.left')}</span>
+              {sumEdit ? (
+                <input className={'input sum-input' + (leftBad ? ' bad' : '')} inputMode="decimal" aria-label={t('sum.left')}
+                  value={leftText ?? (paidValid ? String(balanceAfter) : '')}
+                  title={leftBad ? t('sum.tooMuch') : undefined}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => onLeftTyped(e.target.value)} onBlur={() => setLeftText(null)} />
+              ) : <strong className="sum-left">{paidValid ? money(balanceAfter) : '—'}</strong>}
+            </span>
+            <button type="button" className={'btn plain icon-toggle' + (sumEdit ? ' on' : '')} aria-pressed={sumEdit}
+              aria-label={sumEdit ? t('sum.done') : t('sum.edit')} title={sumEdit ? t('sum.done') : t('sum.edit')}
+              onClick={() => { setSumEdit(!sumEdit); setLeftText(null); }}>
+              {sumEdit ? '✓' : '✏️'}
+            </button>
+          </div>
+        ) : null}
         <div className="cart-head">
           <span className="cart-title">
             {t('bill.currentBill')}
@@ -1590,28 +1661,33 @@ export function BillPage() {
           />
         </label>
         {/* Only the customer's copy loses the names; this screen keeps showing them. */}
-        <label className="row" style={{ marginTop: 8, cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={shop.hideNames}
-            onChange={(e) => shop.setHideNames(e.target.checked)}
-          />
-          <span className="small">{t('bill.hideNames')}</span>
-        </label>
+        {/* 👁️ in the buttons below hides them (build 115). */}
         {shop.hideNames ? <p className="muted small" style={{ margin: '4px 0 0' }}>{t('bill.namesHidden')}</p> : null}
 
         <div className="cart-actions">
-          {/* This tab as a quotation: saved and printed as one, never as a sale. */}
+          {/* Build 115: no Preview button -- Print shows the bill first. Its room holds 📄 quotation
+              and 👁️ item descriptions on the paper. */}
+          {shop.quoteOnly ? null : (
+            <button
+              type="button"
+              className={'btn plain icon-toggle' + (shop.quotationMode ? ' on' : '')}
+              aria-pressed={shop.quotationMode}
+              aria-label={t('bill.quotation')}
+              title={t('bill.quotation')}
+              onClick={() => shop.setQuotationMode(!shop.quotationMode)}
+            >
+              📄
+            </button>
+          )}
           <button
             type="button"
-            className={'btn plain' + (shop.quotationMode ? ' on' : '')}
-            aria-pressed={shop.quotationMode}
-            onClick={() => shop.setQuotationMode(!shop.quotationMode)}
+            className={'btn plain icon-toggle' + (shop.hideNames ? ' on struck' : '')}
+            aria-pressed={shop.hideNames}
+            aria-label={t('bill.hideNames')}
+            title={t('bill.hideNames')}
+            onClick={() => shop.setHideNames(!shop.hideNames)}
           >
-            📝 {t('bill.quotation')}
-          </button>
-          <button className="btn plain" disabled={!hasSomething} onClick={() => setPreview(draft())}>
-            {t('bill.preview')}
+            👁️
           </button>
           {/* The bill written down without going to paper. */}
           <button className="btn plain" disabled={!hasSomething || saving} onClick={onSave}>

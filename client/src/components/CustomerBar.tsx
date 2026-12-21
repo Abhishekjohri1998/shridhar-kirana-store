@@ -8,7 +8,7 @@ import {
   searchKey,
   type Customer,
 } from '@shridhar/shared';
-import { customerFocusPlan, type CustomerField } from '@shridhar/shared';
+import { billingName, customerFocusPlan, type CustomerField } from '@shridhar/shared';
 import { CustomersIcon } from './Icons';
 import { api } from '../lib/api';
 import { useShop } from '../lib/useShop';
@@ -158,7 +158,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
         <div className="customer-chip">
           {/* In the language picked in Settings, else the other one, else their number (build 110). */}
           <span className="grow ellipsis">
-            <strong>{customerName(c, shop.lang) || c.phone || t('cust.unnamed')}</strong>
+            <strong>{billingName(c, shop.lang) || c.phone || t('cust.unnamed')}</strong>
             {customerName(c, shop.lang) && c.phone ? <span className="muted small"> · {customerPhones(c).join(', ')}</span> : null}
           </span>
           {/* The balance if there is one, because that is the figure the shopkeeper is looking
@@ -259,7 +259,7 @@ export function CustomerBar({ focusRef }: { focusRef?: CustomerFocus } = {}) {
               <li key={m.id}>
                 <button className="suggestion" onClick={() => attach(m)}>
                   <span className="grow ellipsis">
-                    <strong>{customerName(m, shop.lang) || t('cust.unnamed')}</strong>
+                    <strong>{billingName(m, shop.lang) || t('cust.unnamed')}</strong>
                     {m.phone ? <span className="muted small"> · {customerPhones(m).join(', ')}</span> : null}
                   </span>
                   <span className="muted small">

@@ -25,6 +25,7 @@ type CustomerDoc = {
   /** Other names and town; absent on rows written before they existed. */
   aliases?: string[];
   town?: string;
+  preferredName?: string;
   since: string;
   totalBilled: number;
   totalPaid: number;
@@ -184,6 +185,8 @@ const customerSchema = new Schema<CustomerDoc>(
     // Other names and town: optional, no required beside a default (schematest).
     aliases: { type: [String], required: false, default: undefined },
     town: { type: String, required: false, default: '' },
+    // What the shop calls them (build 115). Optional, no required beside a default (schematest).
+    preferredName: { type: String, required: false, default: '' },
     since: { type: String, required: true },
     totalBilled: { type: Number, required: true, default: 0 },
     totalPaid: { type: Number, required: true, default: 0 },
@@ -905,7 +908,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return doc ? toCustomer(doc as unknown as CustomerDoc) : null;
     },
 
-    async upsertCustomer({ id, name, nameKn, phone, phones, address, notes, whatsapp, aliases, town }) {
+    async upsertCustomer({ id, name, nameKn, phone, phones, address, notes, whatsapp, aliases, town, preferredName }) {
       const contacts = contactsOf({ phone, phones, whatsapp });
       const digits = contacts.phone;
       // An existing record is found by id, or by phone when one is given -- which is what stops
@@ -925,6 +928,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
             // Only when given: a save from an older app leaves them as they are.
             ...(aliases !== undefined ? { aliases } : {}),
             ...(town !== undefined ? { town } : {}),
+            ...(preferredName !== undefined ? { preferredName } : {}),
           } },
           { new: true },
         ).lean();
@@ -942,6 +946,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         notes: notes ?? '',
         ...(aliases?.length ? { aliases } : {}),
         ...(town ? { town } : {}),
+        ...(preferredName ? { preferredName } : {}),
         since: new Date().toISOString(),
         totalBilled: 0,
         totalPaid: 0,
@@ -988,7 +993,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         ...(kind ? { kind } : {}),
       };
       // The figures first, and only for a customer who exists; undone if the record fails.
-      const moved = await Customers.updateOne({ id: customerId }, { $inc: { totalPaid: payment.amount } });
+      // A payment or a balance update is a visit (build 115): `lastVisit` moves on to it, never back.
+      const moved = await Customers.updateOne({ id: customerId }, { $inc: { totalPaid: payment.amount }, $max: { lastVisit: payment.at } });
       if (moved.matchedCount === 0) return null;
       try {
         await Payments.create(payment);
@@ -1035,6 +1041,16 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       ]);
       const out: Record<string, number> = {};
       for (const r of rows) if (r._id != null) out[String(r._id)] = round2(-Number(r.sum) || 0);
+      return out;
+    },
+
+    async lastPaidAt(customerId) {
+      const rows = await Payments.aggregate<{ _id: string; at: string }>([
+        { $match: { cancelled: { $ne: true }, ...(customerId ? { customerId } : {}) } },
+        { $group: { _id: '$customerId', at: { $max: '$at' } } },
+      ]);
+      const out: Record<string, string> = {};
+      for (const r of rows) if (r._id != null && typeof r.at === 'string') out[String(r._id)] = r.at;
       return out;
     },
 

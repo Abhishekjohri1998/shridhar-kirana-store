@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { historyView, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
 import { api } from '../lib/api';
 import { BillDialog } from '../components/BillDialog';
+import { PaymentDialog } from '../components/PaymentDialog';
 import { QuotationDialog } from '../components/QuotationDialog';
 import { useKeepFresh, useShop } from '../lib/useShop';
 import { Empty } from '../components/Empty';
@@ -12,6 +13,8 @@ export function HistoryPage() {
   const shop = useShop();
 
   const [open, setOpen] = useState<Bill | null>(null);
+  /** A payment tapped in the list (build 115): its details and slip. */
+  const [openPay, setOpenPay] = useState<Payment | null>(null);
   const navigate = useNavigate();
   /** Bills (and money received), or the quotations, which are never sales. */
   const [showing, setShowing] = useState<'bills' | 'quotations'>('bills');
@@ -119,7 +122,7 @@ export function HistoryPage() {
       ) : view.body === 'none' ? null : (
         <div className="list">
           {rows.map(({ bill, pay }) => pay ? (
-            <div key={pay.id} className="list-row">
+            <button key={pay.id} type="button" className="list-row" onClick={() => setOpenPay(pay)}>
               <span className="grow">
                 <span style={{ display: 'block', fontWeight: 700 }}>{pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</span>
                 <span className="muted small">
@@ -127,7 +130,7 @@ export function HistoryPage() {
                 </span>
               </span>
               <span style={{ fontWeight: 700 }}>{pay.cancelled ? '—' : money(Math.abs(pay.amount))}</span>
-            </div>
+            </button>
           ) : bill ? (
             <button key={bill.no} className="list-row" onClick={() => setOpen(bill)}>
               <span className="grow">
@@ -146,6 +149,7 @@ export function HistoryPage() {
       )}
 
       {open ? <BillDialog bill={open} onClose={() => setOpen(null)} /> : null}
+      {openPay ? <PaymentDialog payment={openPay} onClose={() => setOpenPay(null)} /> : null}
       {openQuote ? (
         <QuotationDialog
           quotation={openQuote}

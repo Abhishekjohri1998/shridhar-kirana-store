@@ -280,6 +280,11 @@ export type Customer = {
   aliases?: string[];
   /** Their town or area, for finding and sorting them by where they live. Absent on older records. */
   town?: string;
+  /**
+   * What the shop calls them (build 115): shown while billing, when they are looked for and put on
+   * a bill. The full name is still what prints. Absent on older records.
+   */
+  preferredName?: string;
   /** ISO timestamp of the first bill, or of when the record was created. */
   since: string;
   /** Everything ever billed to them -- the "customer total transaction" figure. */
