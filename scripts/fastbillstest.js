@@ -854,7 +854,7 @@ function build114() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupLineByCategory(next, index, before) : next;') && src.includes('...(category ? { category } : {}),'));
+    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupLinesByCategory(next) : next;') && src.includes('...(category ? { category } : {}),'));
     check(f + ': typing over a picked line drops its category', src.includes('const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;'));
   }
   for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
@@ -875,10 +875,9 @@ function build115() {
 
   // Units by size, light to bright.
   const units = [{ code: 'pc', price: 155 }, { code: 'box', price: 1510 }, { code: 'pkt', price: 600 }];
-  eq('unit sizes by price: piece small, box big', units.map((u) => shared.unitSize(units, u.code)), [0, 3, 2]);
-  eq('NOS has no size', shared.unitSize(units, 'NOS'), -1);
-  eq('one unit is small', shared.unitSize([{ code: 'kg', price: 50 }], 'kg'), 0);
-  check('a box is brighter than a piece', shared.unitTone(units, 'box').bg !== shared.unitTone(units, 'pc').bg && shared.unitTone(units, 'box').ink === '#ffffff');
+  // (Build 117 judges units against the default selling unit instead: see build117.)
+  eq('NOS has no step', shared.unitStep(units, 'NOS'), null);
+  eq('one unit is the default', shared.unitStep([{ code: 'kg', price: 50 }], 'kg'), 0);
 
   // "Last in" by the calendar.
   const now = new Date(2026, 11, 21, 9, 0);
@@ -900,7 +899,7 @@ function build115() {
     check(name + ': the summary: today, old balance, grand total, paid, remaining', ['sum.today', 'sum.old', 'sum.grand', 'sum.paid', 'sum.left'].every((k) => src.includes("t('" + k + "')")));
     check(name + ': remaining typed sets paid', src.includes('const p = round2(walkIn + shop.cartTotal - n);') && src.includes('if (p >= 0) shop.setPaidInput(String(p));'));
     check(name + ': editing only after ✏️', src.includes('sumEdit ?'));
-    check(name + ': the grouping switch', src.includes('shop.setGroupOn(!shop.groupOn)'));
+    check(name + ': the grouping switch', src.includes('const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow();'));
     check(name + ': units in their size\'s colour', src.includes('unitTone('));
   }
   // Paid / remaining interlinked: owed 210, today 290 -> remaining 100 means 400 paid.
@@ -970,7 +969,72 @@ function build116() {
   eq('the address typed on the sign-in screen', shared.normaliseServerUrl('3.111.82.220'), 'https://3.111.82.220');
 }
 
+function build117() {
+  console.log('\nBuild 117');
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+
+  // Group by: the whole bill, as the shop's tablet had it (live stock categories, 21 Dec).
+  const L = (n, category) => ({ itemId: n, nameEn: n, ...(category ? { category } : {}) });
+  const names = (ls) => ls.map((l) => l.itemId);
+  const shot = [L('Baba', 'Pan Masala'), L('Ravaa', 'Grocery'), L('Star', 'Pan Masala'), L('Bombay Ravaa', 'Grocery'),
+    L('Siddu', 'Pan Masala'), L('Sheengaa', 'Serial and Pulses'), L('blank')];
+  eq('the shop\'s bill, grouped', names(shared.groupLinesByCategory(shot)),
+    ['Baba', 'Star', 'Siddu', 'Ravaa', 'Bombay Ravaa', 'Sheengaa', 'blank']);
+  const grouped = shared.groupLinesByCategory(shot);
+  check('a grouped bill stays as it is, the same array', shared.groupLinesByCategory(grouped) === grouped);
+  eq('lines with no category keep their order among the rest',
+    names(shared.groupLinesByCategory([L('Star', 'PM'), L('typed rice'), L('Siddu', 'pm '), L('ink'), L('Bingo', 'Choc'), L('blank')])),
+    ['Star', 'Siddu', 'typed rice', 'ink', 'Bingo', 'blank']);
+  check('nothing to group: the same array', (() => { const a = [L('a'), L('b')]; return shared.groupLinesByCategory(a) === a; })());
+  for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
+    const src = rd(f);
+    check(f + ': a pick keeps the whole bill grouped', src.includes('return groupRef.current ? groupLinesByCategory(next) : next;'));
+    check(f + ': switching Group by on groups the bill now', src.includes('const groupNow = useCallback(() => setCart((prev) => groupLinesByCategory(prev)), [setCart]);'));
+  }
+
+  // Unit colours: the default selling unit one colour, smaller lighter, bigger brighter.
+  const ravaa = [{ code: 'kg', price: 45 }, { code: '500g', price: 23 }, { code: 'Bag', price: 2100 }, { code: '250g', price: 12 }, { code: '125g', price: 6 }, { code: 'gm', price: 0.3 }];
+  eq('Ravaa: kg is the default; 500g lighter, the rest lighter still; Bag brighter',
+    ravaa.map((u) => shared.unitStep(ravaa, u.code)), [0, -1, 1, -2, -2, -2]);
+  const baba = [{ code: 'Pkt', price: 265 }, { code: 'Kat', price: 789 }, { code: 'Box', price: 23500 }];
+  eq('Baba: Pkt default, Kat bright, Box brightest', baba.map((u) => shared.unitStep(baba, u.code)), [0, 1, 2]);
+  eq('the selling unit named, not only first', shared.unitStep(baba, 'Pkt', 'Kat'), -1);
+  const tone = (u, c, s) => shared.unitTone(u, c, s).bg;
+  check('every default unit is one colour', tone(ravaa, 'kg') === tone(baba, 'Pkt') && tone(ravaa, 'kg') === shared.UNIT_TONES['0'].bg);
+  check('lighter, then lighter still, below it', tone(ravaa, '500g') === shared.UNIT_TONES['-1'].bg && tone(ravaa, 'gm') === shared.UNIT_TONES['-2'].bg);
+  check('brighter above it', tone(baba, 'Kat') === shared.UNIT_TONES['1'].bg && tone(baba, 'Box') === shared.UNIT_TONES['2'].bg);
+  check('NOS, or units not loaded: the plain colour', tone(baba, 'NOS') === shared.UNIT_TONES.unknown.bg && tone([], 'kg') === shared.UNIT_TONES.unknown.bg);
+  eq('the selling unit goes first on the line', shared.unitsSellFirst({ units: ravaa, sellUnit: '500G' }).map((u) => u.code), ['500g', 'kg', 'Bag', '250g', '125g', 'gm']);
+  check('already first: the same list', (() => { const it = { units: baba, sellUnit: 'Pkt' }; return shared.unitsSellFirst(it) === baba; })());
+  eq('no units: none', shared.unitsSellFirst({}), []);
+  for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
+    const src = rd(f);
+    check(f + ': lines keep the selling unit first', (src.match(/unitsSellFirst\((item|hit)\)/g) || []).length === 2);
+  }
+  check('tablet: suggestion chips judged by the item\'s selling unit', rd('mobile/src/screens/BillScreen.tsx').includes('toneStyle(item.units, u.code, item.sellUnit)'));
+  check('web: suggestion chips judged by the item\'s selling unit', rd('client/src/pages/BillPage.tsx').includes('toneCss(item.units, u.code, item.sellUnit)'));
+
+  // Payment details as rows of the item list, figures under PRICE.
+  const tab = rd('mobile/src/screens/BillScreen.tsx');
+  const sheetEnd = tab.indexOf('</ScrollView>\n          <ScrollPad scrollTo={padScroll}');
+  const sumAt = tab.indexOf('<View style={styles.sumBlock}>');
+  check('tablet: the payment rows are inside the item list, after its lines', sumAt > tab.indexOf('{shop.cart.map((line, index) => {') && sumAt < sheetEnd);
+  check('tablet: no figures strip in the footer any more', !tab.includes('styles.sumRow') && !tab.includes('sumCell'));
+  check('tablet: each row laid out like an item row', /function SumLine[\s\S]{0,600}styles\.colNo[\s\S]{0,80}styles\.colTick[\s\S]{0,200}styles\.colPrice[\s\S]{0,120}styles\.colIcon/.test(tab));
+  const web = rd('client/src/pages/BillPage.tsx');
+  check('web: the payment rows are the list\'s last item', web.indexOf('<li className="slip-sum"') > web.indexOf('{shop.cart.map((line, index) => {') && web.indexOf('<li className="slip-sum"') < web.indexOf('</ol>'));
+  check('web: no figures strip over the bill details', !web.includes('className="sum-row"'));
+  check('web: the rows on the line\'s own grid', rd('client/src/styles.css').includes('.sum-line {\n  display: grid;\n  grid-template-columns: 34px 26px minmax(0, 1fr) 34px 34px 104px 34px 34px;'));
+  for (const [n, src] of [['tablet', tab], ['web', web]]) {
+    check(n + ': rows only for a customer\'s bill with something on it', src.includes('shop.customer && !shop.quotationMode && shop.cart.some(lineHasSomething) ?'));
+    let from = src.indexOf(n === 'tablet' ? 'styles.sumBlock}>' : '<li className="slip-sum"');
+    const order = ["t('sum.today')", "t('sum.old')", "t('sum.grand')", "t('sum.paid')", "t('sum.left')"].map((k) => (from = src.indexOf(k, from)));
+    check(n + ': today, old balance, total, paid, remaining, in that order', order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), JSON.stringify(order));
+  }
+}
+
 async function main() {
+  build117();
   build116();
   build115();
   offlineFlag();

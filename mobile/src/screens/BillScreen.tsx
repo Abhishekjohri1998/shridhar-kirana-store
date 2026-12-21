@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
@@ -1255,7 +1255,7 @@ export function BillScreen() {
         </Pressable>
         {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
         <Pressable
-          onPress={() => shop.setGroupOn(!shop.groupOn)}
+          onPress={() => { const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow(); }}
           style={[styles.tabNew, shop.groupOn && styles.modeOptOn]}
           accessibilityRole="switch"
           accessibilityState={{ checked: shop.groupOn }}
@@ -1726,7 +1726,7 @@ export function BillScreen() {
                                 return (
                                   <Pressable
                                     key={u.code}
-                                    style={[styles.stockChip, toneStyle(item.units, u.code)]}
+                                    style={[styles.stockChip, toneStyle(item.units, u.code, item.sellUnit)]}
                                     accessibilityLabel={t('stock.pick', {
                                       name: lineName(item, shop.lang), unit: label, price: money(u.price),
                                     })}
@@ -1858,6 +1858,76 @@ export function BillScreen() {
               </View>
             );
           })}
+          {shop.customer && !shop.quotationMode && shop.cart.some(lineHasSomething) ? (
+            /*
+             * The payment details as rows of the list itself (the shop's drawing, build 117), the
+             * figures under PRICE: today's total, the old balance with its date and the total as
+             * they are; Paid and Remaining change each other after ✏️. After the blank line, so
+             * the line being written never moves under the pen.
+             */
+            <View style={styles.sumBlock}>
+              <SumLine label={t('sum.today')}>
+                <Text style={styles.sumValue}>{money(shop.cartTotal)}</Text>
+              </SumLine>
+              {walkIn > 0 ? (
+                <SumLine label={t('sum.old') + (shop.customerBalanceAt ? ' · ' + dateStamp(shop.customerBalanceAt) : '')}>
+                  <Text style={styles.sumValue}>{money(walkIn)}</Text>
+                </SumLine>
+              ) : null}
+              {advance > 0 ? (
+                <SumLine label={t('sum.advance')}>
+                  <Text style={styles.sumValue}>{'-' + money(advance)}</Text>
+                </SumLine>
+              ) : null}
+              <SumLine label={t('sum.grand')} strong>
+                <Text style={[styles.sumValue, styles.sumGrand]}>{money(sumGrand)}</Text>
+              </SumLine>
+              <SumLine
+                label={t('sum.paid')}
+                side={(
+                  <Pressable
+                    style={[styles.sumEditBtn, sumEdit && styles.iconToggleOn]}
+                    onPress={() => { setSumEdit(!sumEdit); setLeftText(null); }}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: sumEdit }}
+                    accessibilityLabel={sumEdit ? t('sum.done') : t('sum.edit')}
+                  >
+                    <Text style={styles.sumEditText}>{sumEdit ? '✓' : '✏️'}</Text>
+                  </Pressable>
+                )}
+              >
+                {sumEdit ? (
+                  <TextInput
+                    style={styles.sumInput}
+                    keyboardType="decimal-pad"
+                    value={paid}
+                    placeholder="0"
+                    placeholderTextColor={C.faint}
+                    selectTextOnFocus
+                    accessibilityLabel={t('sum.paid')}
+                    onChangeText={(v) => { setLeftText(null); shop.setPaidInput(v); }}
+                  />
+                ) : (
+                  <Text style={styles.sumValue}>{paidValid ? money(paidAmount) : '—'}</Text>
+                )}
+              </SumLine>
+              <SumLine label={t('sum.left')} strong>
+                {sumEdit ? (
+                  <TextInput
+                    style={[styles.sumInput, leftBad && styles.priceMissing]}
+                    keyboardType="numbers-and-punctuation"
+                    value={leftText ?? (paidValid ? String(balanceAfter) : '')}
+                    selectTextOnFocus
+                    accessibilityLabel={t('sum.left')}
+                    onChangeText={onLeftTyped}
+                    onBlur={() => setLeftText(null)}
+                  />
+                ) : (
+                  <Text style={[styles.sumValue, styles.sumLeft]}>{paidValid ? money(balanceAfter) : '—'}</Text>
+                )}
+              </SumLine>
+            </View>
+          ) : null}
           </ScrollView>
           <ScrollPad scrollTo={padScroll} offset={padOffset} max={padMax} />
           </View>
@@ -1873,77 +1943,6 @@ export function BillScreen() {
         />
       ) : null}
       <View style={styles.foot}>
-        {view === 'items' && shop.customer && !shop.quotationMode ? (
-          /*
-           * The customer's figures under the items (build 115), so nobody types them in as lines:
-           * today's total and the old balance as they are, the grand total, and what is paid and
-           * left -- those two change each other, after ✏️.
-           */
-          <View style={styles.sumRow}>
-            <View style={styles.sumCell}>
-              <Text style={styles.sumLabel}>{t('sum.today')}</Text>
-              <Text style={styles.sumValue}>{money(shop.cartTotal)}</Text>
-            </View>
-            {walkIn > 0 ? (
-              <View style={styles.sumCell}>
-                <Text style={styles.sumLabel} numberOfLines={1}>
-                  {t('sum.old') + (shop.customerBalanceAt ? ' ' + dateStamp(shop.customerBalanceAt) : '')}
-                </Text>
-                <Text style={styles.sumValue}>{money(walkIn)}</Text>
-              </View>
-            ) : null}
-            {advance > 0 ? (
-              <View style={styles.sumCell}>
-                <Text style={styles.sumLabel}>{t('sum.advance')}</Text>
-                <Text style={styles.sumValue}>{'-' + money(advance)}</Text>
-              </View>
-            ) : null}
-            <View style={styles.sumCell}>
-              <Text style={styles.sumLabel}>{t('sum.grand')}</Text>
-              <Text style={[styles.sumValue, styles.sumGrand]}>{money(sumGrand)}</Text>
-            </View>
-            <View style={styles.sumCell}>
-              <Text style={styles.sumLabel}>{t('sum.paid')}</Text>
-              {sumEdit ? (
-                <TextInput
-                  style={styles.sumInput}
-                  keyboardType="decimal-pad"
-                  value={paid}
-                  placeholder="0"
-                  placeholderTextColor={C.faint}
-                  selectTextOnFocus
-                  onChangeText={(v) => { setLeftText(null); shop.setPaidInput(v); }}
-                />
-              ) : (
-                <Text style={styles.sumValue}>{paidValid ? money(paidAmount) : '—'}</Text>
-              )}
-            </View>
-            <View style={styles.sumCell}>
-              <Text style={styles.sumLabel}>{t('sum.left')}</Text>
-              {sumEdit ? (
-                <TextInput
-                  style={[styles.sumInput, leftBad && styles.priceMissing]}
-                  keyboardType="numbers-and-punctuation"
-                  value={leftText ?? (paidValid ? String(balanceAfter) : '')}
-                  selectTextOnFocus
-                  onChangeText={onLeftTyped}
-                  onBlur={() => setLeftText(null)}
-                />
-              ) : (
-                <Text style={[styles.sumValue, styles.sumLeft]}>{paidValid ? money(balanceAfter) : '—'}</Text>
-              )}
-            </View>
-            <Pressable
-              style={[styles.iconToggle, sumEdit && styles.iconToggleOn]}
-              onPress={() => { setSumEdit(!sumEdit); setLeftText(null); }}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: sumEdit }}
-              accessibilityLabel={sumEdit ? t('sum.done') : t('sum.edit')}
-            >
-              <Text style={styles.iconToggleText}>{sumEdit ? '✓' : '✏️'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
         {view === 'items' ? (
           /* Nothing here commits anything, so a resting palm has nothing to press. */
           <View style={styles.itemsBar}>
@@ -2259,13 +2258,29 @@ const MORE_SLOT = 26;
  */
 const STRIP_LONG = 1.3;
 
-/** A unit chip in its size's colour (build 115): light for small units, bright for big ones. */
-function toneStyle(units: readonly { code: string; price: number }[], code: string) {
-  const tone = unitTone(units, code);
+/** A unit chip in its colour (build 117): the default unit yellow, smaller lighter, bigger brighter. */
+function toneStyle(units: readonly { code: string; price: number }[], code: string, sell?: string) {
+  const tone = unitTone(units, code, sell);
   return { backgroundColor: tone.bg, borderColor: tone.border };
 }
-function toneText(units: readonly { code: string; price: number }[], code: string) {
-  return { color: unitTone(units, code).ink };
+function toneText(units: readonly { code: string; price: number }[], code: string, sell?: string) {
+  return { color: unitTone(units, code, sell).ink };
+}
+
+/** One row of the payment details, laid out like an item row so its figure sits under PRICE. */
+function SumLine({ label, strong, side, children }: {
+  label: string; strong?: boolean; side?: ReactNode; children: ReactNode;
+}) {
+  return (
+    <View style={[styles.sumLine, strong && styles.sumLineStrong]}>
+      <View style={styles.colNo} />
+      <View style={styles.colTick} />
+      <Text style={[styles.sumName, strong && styles.sumNameStrong]} numberOfLines={1}>{label}</Text>
+      <View style={styles.colPrice}>{children}</View>
+      <View style={styles.colIcon}>{side ?? null}</View>
+      <View style={styles.colIcon} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -2440,20 +2455,27 @@ const styles = StyleSheet.create({
   iconToggleOn: { backgroundColor: C.accentWash, borderColor: C.accent, borderWidth: 2 },
   iconToggleText: { fontSize: 22 },
   iconStruck: { opacity: 0.45 },
-  /** The customer's figures under the items (build 115). */
-  sumRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8,
-    borderBottomWidth: 1, borderColor: C.line, flexWrap: 'wrap',
+  /** The payment details as rows of the list (build 117), each laid out like an item row. */
+  sumBlock: { borderTopWidth: 2, borderColor: C.lineStrong, backgroundColor: C.well },
+  sumLine: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8,
+    minHeight: 58, borderBottomWidth: 1, borderColor: C.line,
   },
-  sumCell: { flex: 1, minWidth: 96 },
-  sumLabel: { ...TYPE.label, fontSize: 11, marginBottom: 2 },
-  sumValue: { fontSize: 18, fontWeight: '800', color: C.ink },
+  sumLineStrong: { backgroundColor: C.card },
+  sumName: { flex: 1, fontSize: 17, fontWeight: '600', color: C.ink },
+  sumNameStrong: { fontWeight: '800' },
+  sumValue: { fontSize: 19, fontWeight: '800', color: C.ink, textAlign: 'right', paddingHorizontal: 10 },
   sumGrand: { color: C.accentDeep },
   sumLeft: { color: C.danger },
   sumInput: {
-    backgroundColor: C.card, borderWidth: 1, borderColor: C.accent, borderRadius: R.sm,
-    paddingHorizontal: 8, paddingVertical: 6, fontSize: 18, fontWeight: '800', color: C.ink, minHeight: 40,
+    backgroundColor: C.card, borderWidth: 2, borderColor: C.accent, borderRadius: R.sm, textAlign: 'right',
+    paddingHorizontal: 10, paddingVertical: 6, fontSize: 19, fontWeight: '800', color: C.ink, minHeight: 44,
   },
+  sumEditBtn: {
+    width: 34, height: 40, alignItems: 'center', justifyContent: 'center',
+    borderRadius: R.sm, borderWidth: 1, borderColor: C.line, backgroundColor: C.card,
+  },
+  sumEditText: { fontSize: 18 },
   stockList: {
     marginTop: 4, backgroundColor: C.card, borderWidth: 1, borderColor: C.line,
     borderRadius: R.md, ...shadow(2),

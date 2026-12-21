@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FALLBACK_UNIT, bestMatch, lastPriceApplies, lineHasSomething, pickRate, qtyForPrice, qtyUntouched, rateForTotal,
-  stockQueryOf, pickUnitOf,
+  stockQueryOf, pickUnitOf, unitsSellFirst,
 } from '@shridhar/shared';
 import type { BillLine, KnownRate, PriceMemory, StockItem, StockUnit } from '@shridhar/shared';
 import { api } from './api';
@@ -176,7 +176,7 @@ export function useStockSuggest() {
       remember(line.itemId, { qtyByHand: true });
     } else if (line.qty > 0 && line.qty !== 1) remember(line.itemId, { qtyByHand: true });
     handRate.current.delete(line.itemId);
-    setUnits((m) => ({ ...m, [line.itemId]: Array.isArray(item.units) ? item.units : [] }));
+    setUnits((m) => ({ ...m, [line.itemId]: unitsSellFirst(item) }));
     setBounds((b) => ({ ...b, [line.itemId]: { min: unit.min, max: unit.max } }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));
     closeFor(line.itemId);
@@ -324,7 +324,7 @@ export function useStockSuggest() {
           : list.find((x) => [x.nameEn, x.nameKn].some((n) => (n ?? '').trim().toLowerCase() === name.toLowerCase()));
         if (!hit) return;
         if (!id) found.current[line.itemId] = hit;
-        setUnits((m) => ({ ...m, [line.itemId]: Array.isArray(hit.units) ? hit.units : [] }));
+        setUnits((m) => ({ ...m, [line.itemId]: unitsSellFirst(hit) }));
       })
       .catch(() => undefined);
   };

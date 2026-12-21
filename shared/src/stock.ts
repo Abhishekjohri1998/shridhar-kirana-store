@@ -174,33 +174,88 @@ export function categoryHeads(items: readonly { category?: unknown }[]): (string
   });
 }
 
+/** A unit code as compared: trimmed, case ignored. */
+const unitCodeKey = (code: string | undefined): string => (code ?? '').trim().toLowerCase();
+
 /**
- * How big a unit is among its item's units (build 115), 0 the smallest to 3 the biggest, judged by
- * the price of one: a box costs more than a piece. -1 when the unit is not among them (NOS, or the
- * units are not loaded yet). An item with one unit has it at 0.
+ * The item's units with its selling unit (stock's `sellUnit`) first, the rest in stock's order
+ * (build 117). Kept per line, so a line's first unit is always the one it is sold in by default.
  */
-export function unitSize(units: readonly { code: string; price: number }[], code: string | undefined): number {
-  const me = units.find((u) => u.code === code);
-  if (!me) return -1;
-  const prices = [...new Set(units.map((u) => u.price))].sort((a, b) => a - b);
-  if (prices.length <= 1) return 0;
-  return Math.round((prices.indexOf(me.price) / (prices.length - 1)) * 3);
+export function unitsSellFirst<U extends { code: string }>(item: { units?: readonly U[] | null; sellUnit?: string }): U[] {
+  const units = Array.isArray(item.units) ? (item.units as U[]) : [];
+  const k = unitCodeKey(item.sellUnit);
+  const sell = k ? units.find((u) => unitCodeKey(u.code) === k) : undefined;
+  return sell && sell !== units[0] ? [sell, ...units.filter((u) => u !== sell)] : units;
 }
 
 /**
- * The colours for a unit of each size (build 115): light for small units, bright for big ones, so a
- * box is never taken for a piece. Index by unitSize; [4] is for a unit of unknown size.
+ * Where a unit stands against the item's default selling unit (build 117, the shop's rule): 0 is
+ * the default itself; -1 the next smaller, -2 smaller still; 1 the next bigger, 2 bigger still.
+ * Judged by the price of one (a 500g costs less than a kg, a bag more). The default is `sell`
+ * when given, else the first unit (lines keep theirs first: unitsSellFirst). Null when the unit
+ * is not among them (NOS, units not loaded) or has no price to judge by.
  */
-export const UNIT_TONES: readonly { bg: string; border: string; ink: string }[] = [
-  { bg: '#eaf2ff', border: '#bcd3fb', ink: '#1f4f9c' },
-  { bg: '#e3f6e9', border: '#aee0bf', ink: '#17663a' },
-  { bg: '#ffe3a8', border: '#f0b93f', ink: '#6e4300' },
-  { bg: '#ff6f1a', border: '#e55a05', ink: '#ffffff' },
-  { bg: '#f1ece2', border: '#d3cabb', ink: '#3d3830' },
-];
-export function unitTone(units: readonly { code: string; price: number }[], code: string | undefined) {
-  const size = unitSize(units, code);
-  return UNIT_TONES[size < 0 ? 4 : size]!;
+export function unitStep(
+  units: readonly { code: string; price: number }[], code: string | undefined, sell?: string,
+): -2 | -1 | 0 | 1 | 2 | null {
+  const me = units.find((u) => unitCodeKey(u.code) === unitCodeKey(code));
+  if (!me) return null;
+  const k = unitCodeKey(sell);
+  const d = (k ? units.find((u) => unitCodeKey(u.code) === k) : undefined) ?? units[0]!;
+  if (me === d || me.price === d.price) return 0;
+  if (!(me.price > 0) || !(d.price > 0)) return null;
+  if (me.price < d.price) {
+    const nearest = Math.max(...units.filter((u) => u.price > 0 && u.price < d.price).map((u) => u.price));
+    return me.price === nearest ? -1 : -2;
+  }
+  const nearest = Math.min(...units.filter((u) => u.price > d.price).map((u) => u.price));
+  return me.price === nearest ? 1 : 2;
+}
+
+/**
+ * The unit colours (build 117): every item's default unit the same golden yellow; smaller units
+ * lighter, bigger ones brighter -- so a bag is never taken for a kg, nor 500g for a kg.
+ * Keyed by unitStep; `unknown` for NOS and units not loaded yet.
+ */
+export const UNIT_TONES = {
+  '-2': { bg: '#fffaeb', border: '#efdcaa', ink: '#6b5a2a' },
+  '-1': { bg: '#fff0c2', border: '#ecc96a', ink: '#5c4500' },
+  '0': { bg: '#ffd24d', border: '#e0a800', ink: '#3d2b00' },
+  '1': { bg: '#ff8f2e', border: '#e06f0a', ink: '#2e1400' },
+  '2': { bg: '#ef4318', border: '#c4300a', ink: '#ffffff' },
+  unknown: { bg: '#f1ece2', border: '#d3cabb', ink: '#3d3830' },
+} as const;
+export function unitTone(
+  units: readonly { code: string; price: number }[], code: string | undefined, sell?: string,
+): { bg: string; border: string; ink: string } {
+  const step = unitStep(units, code, sell);
+  return step === null ? UNIT_TONES.unknown : UNIT_TONES[String(step) as '-2' | '-1' | '0' | '1' | '2'];
+}
+
+/**
+ * The whole bill grouped by category (build 117): each line goes just after the last line before
+ * it of the same category, so groups keep the order they first appeared in and lines keep theirs
+ * within a group. Lines with no category stay in order among the rest (the blank foot line stays
+ * last). The same array when nothing moves. Group by switched on runs this at once, and every pick
+ * after it, so a bill made before the switch -- or brought from a quotation or another device --
+ * is grouped too, not only the lines picked after.
+ */
+export function groupLinesByCategory<L extends { category?: string }>(lines: readonly L[]): L[] {
+  const out: L[] = [];
+  const lastAt = new Map<string, number>();
+  for (const line of lines) {
+    const key = categoryKey(line.category);
+    const at = key ? lastAt.get(key) : undefined;
+    if (at === undefined) {
+      out.push(line);
+      if (key) lastAt.set(key, out.length - 1);
+      continue;
+    }
+    out.splice(at + 1, 0, line);
+    for (const [k, v] of lastAt) if (v > at) lastAt.set(k, v + 1);
+    lastAt.set(key, at + 1);
+  }
+  return out.every((l, i) => l === lines[i]) ? (lines as L[]) : out;
 }
 
 /** A line's category as compared: trimmed, spaces tidied, case ignored; '' when it has none. */

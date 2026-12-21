@@ -87,9 +87,9 @@ function ScrollPad({ target }: { target: React.RefObject<HTMLOListElement | null
   );
 }
 
-/** A unit in its size's colour (build 115): light for small units, bright for big ones. */
-function toneCss(units: readonly { code: string; price: number }[], code: string | undefined) {
-  const tone = unitTone(units, code);
+/** A unit in its colour (build 117): the default unit yellow, smaller lighter, bigger brighter. */
+function toneCss(units: readonly { code: string; price: number }[], code: string | undefined, sell?: string) {
+  const tone = unitTone(units, code, sell);
   return { background: tone.bg, borderColor: tone.border, color: tone.ink };
 }
 
@@ -1005,7 +1005,7 @@ export function BillPage() {
           🧮 {t('calc.bill')}
         </button>
         {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
-        <button type="button" className={'btn plain calc-bill-toggle' + (shop.groupOn ? ' on' : '')} aria-pressed={shop.groupOn} onClick={() => shop.setGroupOn(!shop.groupOn)}>
+        <button type="button" className={'btn plain calc-bill-toggle' + (shop.groupOn ? ' on' : '')} aria-pressed={shop.groupOn} onClick={() => { const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow(); }}>
           🗂 {t('bill.groupOn')}
         </button>
         {/* Bills open on the shop's other devices (build 111): only when there are some. */}
@@ -1356,7 +1356,7 @@ export function BillPage() {
                                       key={u.code}
                                       type="button"
                                       className="pay-all stock-chip"
-                                      style={toneCss(item.units, u.code)}
+                                      style={toneCss(item.units, u.code, item.sellUnit)}
                                       aria-label={t('stock.pick', {
                                         name: lineName(item, shop.lang), unit: label, price: money(u.price),
                                       })}
@@ -1469,6 +1469,46 @@ export function BillPage() {
                 </li>
               );
             })}
+            {shop.customer && !shop.quotationMode && shop.cart.some(lineHasSomething) ? (
+              /* The payment details as rows of the list itself (build 117), figures under PRICE;
+                 after the blank line, so the line being written never moves. */
+              <li className="slip-sum" aria-label={t('sum.grand')}>
+                <div className="sum-line"><span className="sum-name">{t('sum.today')}</span><strong className="sum-fig">{money(shop.cartTotal)}</strong></div>
+                {walkIn > 0 ? (
+                  <div className="sum-line">
+                    <span className="sum-name">{t('sum.old') + (shop.customerBalanceAt ? ' · ' + dateStamp(shop.customerBalanceAt) : '')}</span>
+                    <strong className="sum-fig">{money(walkIn)}</strong>
+                  </div>
+                ) : null}
+                {advance > 0 ? (
+                  <div className="sum-line"><span className="sum-name">{t('sum.advance')}</span><strong className="sum-fig">-{money(advance)}</strong></div>
+                ) : null}
+                <div className="sum-line strong"><span className="sum-name">{t('sum.grand')}</span><strong className="sum-fig sum-grand">{money(sumGrand)}</strong></div>
+                <div className="sum-line">
+                  <span className="sum-name">{t('sum.paid')}</span>
+                  {sumEdit ? (
+                    <input className="input sum-input sum-fig" inputMode="decimal" aria-label={t('sum.paid')} value={paid} placeholder="0"
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => { setLeftText(null); shop.setPaidInput(e.target.value); }} />
+                  ) : <strong className="sum-fig">{paidValid ? money(paidAmount) : '—'}</strong>}
+                  <button type="button" className={'btn plain sum-edit' + (sumEdit ? ' on' : '')} aria-pressed={sumEdit}
+                    aria-label={sumEdit ? t('sum.done') : t('sum.edit')} title={sumEdit ? t('sum.done') : t('sum.edit')}
+                    onClick={() => { setSumEdit(!sumEdit); setLeftText(null); }}>
+                    {sumEdit ? '✓' : '✏️'}
+                  </button>
+                </div>
+                <div className="sum-line strong">
+                  <span className="sum-name">{t('sum.left')}</span>
+                  {sumEdit ? (
+                    <input className={'input sum-input sum-fig' + (leftBad ? ' bad' : '')} inputMode="decimal" aria-label={t('sum.left')}
+                      value={leftText ?? (paidValid ? String(balanceAfter) : '')}
+                      title={leftBad ? t('sum.tooMuch') : undefined}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => onLeftTyped(e.target.value)} onBlur={() => setLeftText(null)} />
+                  ) : <strong className="sum-fig sum-left">{paidValid ? money(balanceAfter) : '—'}</strong>}
+                </div>
+              </li>
+            ) : null}
           </ol>
           <ScrollPad target={sheet} />
           </div>
@@ -1483,45 +1523,6 @@ export function BillPage() {
       /> : null}
 
       <div className="cart">
-        {/* The customer's figures under the items (build 115), so nobody types them in as lines. */}
-        {shop.customer && !shop.quotationMode ? (
-          <div className="sum-row" aria-label={t('sum.grand')}>
-            <span className="sum-cell"><span className="sum-label">{t('sum.today')}</span><strong>{money(shop.cartTotal)}</strong></span>
-            {walkIn > 0 ? (
-              <span className="sum-cell">
-                <span className="sum-label">{t('sum.old') + (shop.customerBalanceAt ? ' ' + dateStamp(shop.customerBalanceAt) : '')}</span>
-                <strong>{money(walkIn)}</strong>
-              </span>
-            ) : null}
-            {advance > 0 ? (
-              <span className="sum-cell"><span className="sum-label">{t('sum.advance')}</span><strong>-{money(advance)}</strong></span>
-            ) : null}
-            <span className="sum-cell"><span className="sum-label">{t('sum.grand')}</span><strong className="sum-grand">{money(sumGrand)}</strong></span>
-            <span className="sum-cell">
-              <span className="sum-label">{t('sum.paid')}</span>
-              {sumEdit ? (
-                <input className="input sum-input" inputMode="decimal" aria-label={t('sum.paid')} value={paid} placeholder="0"
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => { setLeftText(null); shop.setPaidInput(e.target.value); }} />
-              ) : <strong>{paidValid ? money(paidAmount) : '—'}</strong>}
-            </span>
-            <span className="sum-cell">
-              <span className="sum-label">{t('sum.left')}</span>
-              {sumEdit ? (
-                <input className={'input sum-input' + (leftBad ? ' bad' : '')} inputMode="decimal" aria-label={t('sum.left')}
-                  value={leftText ?? (paidValid ? String(balanceAfter) : '')}
-                  title={leftBad ? t('sum.tooMuch') : undefined}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => onLeftTyped(e.target.value)} onBlur={() => setLeftText(null)} />
-              ) : <strong className="sum-left">{paidValid ? money(balanceAfter) : '—'}</strong>}
-            </span>
-            <button type="button" className={'btn plain icon-toggle' + (sumEdit ? ' on' : '')} aria-pressed={sumEdit}
-              aria-label={sumEdit ? t('sum.done') : t('sum.edit')} title={sumEdit ? t('sum.done') : t('sum.edit')}
-              onClick={() => { setSumEdit(!sumEdit); setLeftText(null); }}>
-              {sumEdit ? '✓' : '✏️'}
-            </button>
-          </div>
-        ) : null}
         <div className="cart-head">
           <span className="cart-title">
             {t('bill.currentBill')}

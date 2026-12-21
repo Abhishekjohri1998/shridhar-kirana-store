@@ -243,6 +243,24 @@ to the new one once (`movedAddress`; `shridhar.serverMoved`/`shridhar.stockMoved
 so an address set by hand afterwards, sslip.io included, is kept. Settings' stock pages go through
 `stockPagePath` (the folder of the stock address).
 
+**Build 117** (the shop's list of 21 Dec):
+- **Group by sorts the whole bill:** switching it on runs `shop.groupNow()` (both `useShop`), and
+  every pick runs `groupLinesByCategory` over the whole bill (`stock.ts`; stable, groups in order of
+  first appearance, uncategorised lines keep their order, the blank foot line stays last). Before,
+  only the line being picked moved, so lines already on the bill when it was switched on (or from a
+  quotation / another device) never grouped -- the shop's "Group by is not working". The live data
+  had categories all along (Pan Masala, Grocery, Serial and Pulses).
+- **Unit colours against the default selling unit:** `unitStep(units, code, sell?)`: 0 the default
+  (golden yellow for every item), -1/-2 smaller (lighter), 1/2 bigger (brighter), by price of one;
+  `UNIT_TONES` is keyed by step plus `unknown`. A line's units are kept selling unit first
+  (`unitsSellFirst` in both `useStockSuggest` copies); suggestion chips pass `item.sellUnit`.
+- **Payment details are rows of the item list** (the shop's drawing): Today's total, Old balance ·
+  date, Total, Paid (✏️), Remaining balance, after the lines (after the blank foot line, so the line
+  being written never moves), figures under PRICE: tablet `SumLine` in the `sheet` ScrollView
+  (colNo/colTick/colPrice/colIcon), web `<li className="slip-sum">` with `.sum-line` on the
+  `.slip-line` grid. Customer bills only (a walk-in has no old balance and pays in full); the
+  footer strip / `.sum-row` are gone. `sum.grand` reads "Total", `sum.left` "Remaining balance".
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

@@ -2000,17 +2000,32 @@ select.input {
 .icon-toggle { min-width: 52px; font-size: 1.35rem; padding-left: 10px; padding-right: 10px; }
 .icon-toggle.on { background: var(--brand-wash); border-color: var(--brand-600); }
 .icon-toggle.struck { opacity: 0.55; }
-/* Build 115: the customer's figures under the items. */
-.sum-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 12px; margin: 8px 0;
-  background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--r-sm);
+/* Build 117: the payment details as rows of the item list, each on the line's own grid so the
+   figure sits under PRICE (number, tick, description, eraser, new line, price, type, remove). */
+.slip-sum { border-top: 2px solid var(--line-strong); background: var(--paper-2); }
+.sum-line {
+  display: grid;
+  grid-template-columns: 34px 26px minmax(0, 1fr) 34px 34px 104px 34px 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px;
+  min-height: 56px;
+  border-bottom: 1px solid var(--line);
 }
-.sum-cell { display: flex; flex-direction: column; min-width: 92px; flex: 1; }
-.sum-label { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-500); }
-.sum-cell strong { font-size: 1.15rem; }
+.sum-line.strong { background: var(--card, #fff); }
+.sum-name { grid-column: 3 / 6; font-size: 1.05rem; font-weight: 600; color: var(--ink-900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sum-line.strong .sum-name { font-weight: 800; }
+.sum-fig { grid-column: 6; text-align: right; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; padding: 0 10px; }
+.sum-edit { grid-column: 7; padding: 4px; font-size: 1.1rem; }
+.sum-edit.on { background: var(--brand-wash); border-color: var(--brand-600); }
 .sum-grand { color: var(--brand-700, #1d5c3a); }
 .sum-left { color: var(--danger, #b3261e); }
-.sum-input { max-width: 130px; font-weight: 800; font-size: 1.05rem; padding: 4px 8px; }
+.sum-input { width: 100%; font-weight: 800; font-size: 1.15rem; padding: 6px 10px; text-align: right; border-width: 2px; }
 .sum-input.bad { border-color: var(--danger, #b3261e); background: #fdeceb; }
+@media (max-width: 600px) {
+  .sum-line { grid-template-columns: 28px 26px minmax(0, 1fr) 120px 32px; column-gap: 6px; }
+  .sum-name { grid-column: 3; }
+  .sum-fig { grid-column: 4; }
+  .sum-edit { grid-column: 5; }
+}
 .calc-bill-toggle { white-space: nowrap; }
-.sum-row { margin: 0 0 10px; }

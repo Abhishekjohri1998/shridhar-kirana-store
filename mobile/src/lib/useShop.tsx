@@ -4,7 +4,7 @@ import {
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  lineHasSomething, groupLineByCategory,
+  lineHasSomething, groupLinesByCategory,
   DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, emptyDraft, isDraftEmpty, makeT,
   nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, mergeStockTicks,
   coldStart, acceptStockToken, tokenState,
@@ -246,6 +246,8 @@ type Shop = {
   /** Lines kept grouped by stock category as items are picked (build 114; switch, build 115). Kept on this device. */
   groupOn: boolean;
   setGroupOn: (on: boolean) => void;
+  /** Groups the open bill by category now (Group by switched on, build 117). */
+  groupNow: () => void;
   /** Every bill from this device is a quotation (build 115, Settings -> This device). */
   quoteOnly: boolean;
   setQuoteOnly: (on: boolean) => void;
@@ -1478,9 +1480,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         rate: pick.rate,
         lastMode: 'text',
       };
-      return groupRef.current ? groupLineByCategory(next, index, before) : next;
+      // The whole bill, not only this line (build 117): lines there before Group by was on, or
+      // brought from a quotation or another device, join their groups too.
+      return groupRef.current ? groupLinesByCategory(next) : next;
     });
   }, []);
+
+  /** Group by switched on (build 117): the open bill is sorted by category at once. */
+  const groupNow = useCallback(() => setCart((prev) => groupLinesByCategory(prev)), [setCart]);
 
   /** An empty line at the foot of the slip, so there is always somewhere to write next. */
   const addBlankLine = useCallback(() => {
@@ -1673,7 +1680,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, serverUrl, signedIn, locked, offline, loadState, refresh,
       settings, bills, today, cart, cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, groupNow, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken: locked ? null : stockToken, stockOnly, signInPerson, switchUser, pinMode, setPinMode, keepStockToken, renewStockToken,
@@ -1688,7 +1695,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, serverUrl, signedIn, locked, offline, loadState, refresh, settings, bills, today, cart,
-      customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
+      customer, inactive, dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, groupNow, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken, stockOnly, signInPerson, switchUser, pinMode, keepStockToken, renewStockToken,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
