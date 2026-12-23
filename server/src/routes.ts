@@ -10,7 +10,7 @@ import { HttpError, handler } from './http';
 import { checkSignInBrake, noteSignInFailure } from './rateLimit';
 import { getRepo } from './store';
 import {
-  STOCK_BIG_TIMEOUT_MS, bigAsk, stockAuth, stockBarcode, stockDraft, stockErrorOf, stockItems, stockLinkOn, stockQuote, stockSession, stockShopAuth,
+  STOCK_BIG_TIMEOUT_MS, bigAsk, stockAuth, stockBarcode, stockDraft, stockErrorOf, stockItems, stockItemsById, stockLinkOn, stockQuote, stockSession, stockShopAuth,
 } from './stockLink';
 import { ensureRoundTo } from './roundTo';
 import { dropLiveDraft, listLiveDrafts, putLiveDraft, takeLiveDraft } from './liveDrafts';
@@ -384,7 +384,9 @@ api.get('/customers/:id', handler(async (req, res) => {
   // With the old balance from all their payments (build 110), not only the hundred listed below.
   const [customer] = await withOldBalances([found], found.id) as [Customer];
   // Their bills come with them: this is the "customer total transaction" view.
-  const bills = await getRepo().listBills(100, customer.id);
+  // Without the handwriting (build 118): a regular's hundred bills were megabytes of pen strokes,
+  // fetched each time they were put on a bill. BillDialog asks for the one bill it opens in full.
+  const bills = await getRepo().listBills(100, customer.id, { lite: true });
   /*
    * When their balance was last added to. Free here -- these bills are already sorted newest
    * first -- which is why it is answered by this one endpoint rather than put on the customer
@@ -560,10 +562,13 @@ api.post('/payments/:id/cancel', handler(async (req, res) => {
   res.json(payment);
 }));
 
+/** `?skip=`: the page after that many of the newest (build 118). Absent is the first page, as ever. */
+const skipOf = (req: Request): number => z.coerce.number().int().min(0).max(1_000_000).default(0).parse(req.query.skip || 0);
+
 api.get('/payments', handler(async (req, res) => {
   const limit = z.coerce.number().int().min(1).max(500).default(100).parse(req.query.limit ?? 100);
   const customerId = z.string().trim().min(1).max(80).optional().parse(req.query.customerId || undefined);
-  const payments = await getRepo().listPayments(limit, customerId);
+  const payments = await getRepo().listPayments(limit, customerId, { skip: skipOf(req) });
   // History names whose each one is (build 117); one customer's own list needs no names.
   if (customerId || !payments.length) return res.json(payments);
   const names = new Map((await getRepo().listCustomers()).map((c) => [c.id, c.name || c.nameKn || c.phone]));
@@ -582,6 +587,7 @@ api.delete('/customers/:id', handler(async (req, res) => {
  * Newest first. Two options, both off by default so an older app gets exactly what it always did:
  *  - `lite=1` leaves the handwriting out. Each bill and each written line says `hasInk: true`
  *    instead; `GET /bills/:no` has the strokes. The full list was 880 KB and eight seconds.
+ *  - `skip=<n>` the page after the newest n (build 118).
  *  - `since=<no>` only bills numbered above it: the `limit` just after it, newest first. For the
  *    stock app catching up without reading the whole book every few seconds.
  */
@@ -593,7 +599,7 @@ api.get('/bills', handler(async (req, res) => {
   // Stock asks for bills edited since its last look, so an edit of an older bill reaches it too.
   const editedAfter = z.string().trim().max(40).optional().parse(req.query.editedAfter || undefined);
   res.json(await getRepo().listBills(limit, customerId, {
-    lite, ...(since != null ? { since } : {}), ...(editedAfter ? { editedAfter } : {}),
+    lite, skip: skipOf(req), ...(since != null ? { since } : {}), ...(editedAfter ? { editedAfter } : {}),
   }));
 }));
 
@@ -1107,22 +1113,10 @@ function savedLines(lines: z.infer<typeof lineBody>[], roundTo: number): BillLin
  * already stock's price for a quantity.
  */
 
-/** A quotation without its handwriting, for lists; each written line says `hasInk`. */
-function liteQuotation(q: Quotation): Quotation {
-  let any = false;
-  const lines = q.lines.map((l) => {
-    const { ink: _ink, moreInk: _more, ...rest } = l;
-    if (!lineHasInk(l)) return rest;
-    any = true;
-    return { ...rest, hasInk: true };
-  });
-  return { ...q, lines, hasInk: any };
-}
-
 api.get('/quotations', handler(async (req, res) => {
   const limit = z.coerce.number().int().min(1).max(500).default(100).parse(req.query.limit ?? 100);
   const customerId = z.string().trim().min(1).max(80).optional().parse(req.query.customerId || undefined);
-  res.json((await getRepo().listQuotations(limit, customerId)).map(liteQuotation));
+  res.json(await getRepo().listQuotations(limit, customerId, { lite: true, skip: skipOf(req) }));
 }));
 
 api.get('/quotations/:no', handler(async (req, res) => {
@@ -1238,6 +1232,12 @@ api.get('/stock/items', handler(async (req, res) => {
   const q = z.string().trim().max(80).default('').parse(req.query.q ?? '');
   // Up to 50 (build 105): a group's name typed ("biscuits") lists every item in it.
   const limit = z.coerce.number().int().min(1).max(50).default(8).parse(req.query.limit ?? 8);
+  // By id (build 118): the units of items already on a bill, to colour them.
+  const ids = z.string().max(5000).optional().parse(req.query.ids || undefined);
+  if (ids) {
+    res.json({ items: await stockItemsById(ids.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 60)) });
+    return;
+  }
   res.json({ items: q ? await stockItems(q, limit) : [] });
 }));
 

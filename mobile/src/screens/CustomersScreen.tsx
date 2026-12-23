@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   CUSTOMER_SHOWS, CUSTOMER_SORTS, customerShowCounts, defaultDir, filterCustomers, knownTowns, readCustomerView, townOf,
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, customerTotal, customerTotals, type PaymentSlip,
-  balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
   daysAgo,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
@@ -15,7 +15,9 @@ import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
 import { ScriptField } from '../components/ScriptField';
 import { Button, Empty, ErrorText, Field, Notice } from '../components/ui';
+import { MoreRow } from '../components/More';
 import { ApiError, api } from '../lib/api';
+import { useTimeline, type OpenCustomer } from '../lib/usePages';
 import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
 import { C, R } from '../theme';
@@ -29,6 +31,9 @@ function daysSince(iso: string | null): number | null {
   return daysAgo(iso);
 }
 
+/** No rows while the first load runs: the empty list says it is loading. */
+const NOBODY: Customer[] = [];
+
 export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) {
   const shop = useShop();
   const t = shop.t;
@@ -38,7 +43,9 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<{ customer: Customer; bills: Bill[]; payments?: Payment[] } | null>(null);
+  const [open, setOpen] = useState<OpenCustomer | null>(null);
+  /** Their bills and payments, a few rows at a time (build 118). */
+  const timeline = useTimeline(open, setOpen);
   const [draft, setDraft] =
     useState<{
       id?: string; name: string; nameKn: string; phone: string; address: string; notes: string;
@@ -64,9 +71,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   /** The one bill being looked at, from this customer's list. */
   const [bill, setBill] = useState<Bill | null>(null);
 
-  /** `quiet` keeps the list on screen while it reloads: a change from another device, not a first load. */
-  const load = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
+  /** The list on screen stays while it reloads: "Loading" is for the first time only (build 118). */
+  const load = useCallback(async () => {
     try {
       setCustomers(await api.listCustomers());
       await shop.refreshInactive();
@@ -78,10 +84,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     }
   }, [shop]);
 
-  const firstLoad = useRef(true);
   useEffect(() => {
-    void load(!firstLoad.current);
-    firstLoad.current = false;
+    void load();
     // On mount, and again whenever the books are emptied. Every tab stays mounted, so without
     // that second trigger this screen kept showing the list it fetched when the app started --
     // which is exactly what an erase looked like from the counter: nothing happening.
@@ -345,7 +349,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     } catch (e) {
       // Gone from the book (erased, or removed on another device): the list was old, so fetch it again.
       if (e instanceof ApiError && e.status === 404) {
-        void load(true);
+        void load();
         return;
       }
       setError(e instanceof Error ? e.message : String(e));
@@ -354,7 +358,18 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
 
   return (
     <View style={styles.wrap}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {/* Only the customers near the screen are drawn (build 118), however many there are. */}
+      <FlatList
+        data={loading ? NOBODY : results}
+        keyExtractor={(c) => c.id}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        // A town being renamed is a text box in a row: rows are not taken apart while it is typed in.
+        removeClippedSubviews={false}
+        ListHeaderComponent={<View>
         {error ? <ErrorText>{error}</ErrorText> : null}
 
         {shop.inactive.length > 0 ? (
@@ -495,14 +510,15 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
           </Text>
         ) : null}
 
-        {loading ? (
+        </View>}
+        ListEmptyComponent={loading ? (
           <Text style={styles.empty}>{t('cs.loading')}</Text>
-        ) : results.length === 0 ? (
+        ) : (
           <Empty icon={<CustomersIcon size={26} color={C.faint} />}>
             {customers.length === 0 ? t('cs.noneYet') : t('cs.nobody')}
           </Empty>
-        ) : (
-          results.map((c, i) => {
+        )}
+        renderItem={({ item: c, index: i }) => {
             const quiet = daysSince(c.lastVisit);
             // Sorted by town: each town's customers under its own heading.
             const townHead = view.sort === 'town' && (i === 0 || townOf(results[i - 1]!).toLowerCase() !== townOf(c).toLowerCase());
@@ -518,7 +534,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             const who = customerName(c, shop.lang) || c.phone || t('cs.unnamed');
             const wa = whatsappNumber(c);
             return (
-              <View key={c.id}>
+              <View>
               {townHead ? (
                 townEdit && townOf(c) && townEdit.from.toLowerCase() === townOf(c).toLowerCase() ? (
                   <View style={styles.townEdit}>
@@ -535,7 +551,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                       disabled={!townEdit.to.trim()}
                       onPress={() => {
                         api.renameTown(townEdit.from, townEdit.to.trim())
-                          .then(() => { setTownEdit(null); return load(true); })
+                          .then(() => { setTownEdit(null); return load(); })
                           .catch((e: unknown) => Alert.alert(e instanceof Error ? e.message : String(e)));
                       }}
                     />
@@ -587,9 +603,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               ) : null}
               </View>
             );
-          })
-        )}
-      </ScrollView>
+        }}
+      />
 
       <Dialog
         visible={open != null}
@@ -759,7 +774,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             {open.bills.length === 0 && (open.payments ?? []).length === 0 ? (
               <Text style={styles.empty}>{t('cs.noBills')}</Text>
             ) : null}
-            {customerTimeline(open.bills, open.payments ?? []).map((e) => {
+            {timeline.entries.map((e) => {
               if (e.kind === 'payment') {
                 const p = e.payment;
                 return (
@@ -789,8 +804,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               }
               const b = e.bill;
               return (
-                /* Tappable now: the bill is already here in full, so looking at what was printed
-                   -- or cancelling it -- needs no trip to the server. */
+                /* Tappable: what was printed, and cancelling it. */
                 <Pressable key={'b' + b.no} style={styles.row} onPress={() => setBill(b)}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: C.ink }}>{t('hist.billNo', { no: b.no })}</Text>
@@ -808,6 +822,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                 </Pressable>
               );
             })}
+            <MoreRow left={timeline.left} busy={timeline.busy} onMore={timeline.next} />
           </View>
           );
         })() : null}

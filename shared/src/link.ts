@@ -59,7 +59,7 @@ export function createLinkWatch(
  * list only needs to know they are there: each written line keeps `hasInk`, and the bill says
  * `hasInk` too, so a reader knows to ask `GET /bills/:no` for the strokes.
  */
-export function liteBill(bill: Bill): Bill {
+export function liteBill<B extends { lines: BillLine[] }>(bill: B): B {
   let any = false;
   const lines = bill.lines.map((l) => {
     const { ink: _ink, moreInk: _more, ...rest } = l;

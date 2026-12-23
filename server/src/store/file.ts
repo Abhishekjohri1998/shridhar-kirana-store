@@ -129,12 +129,12 @@ export async function createFileRepo(dir: string): Promise<Repo> {
     },
 
     async listBills(limit, customerId, options = {}) {
-      const { since, lite, editedAfter } = options;
+      const { since, lite, editedAfter, skip = 0 } = options;
       const mine = db.bills.filter((b) => (customerId ? b.customer?.id === customerId : true))
         .filter((b) => (editedAfter ? (b.editedAt ?? '') > editedAfter : true));
       const picked = since != null
         ? mine.filter((b) => b.no > since).sort((a, b) => a.no - b.no).slice(0, limit).reverse()
-        : mine.sort((a, b) => b.no - a.no).slice(0, limit);
+        : mine.sort((a, b) => b.no - a.no).slice(skip, skip + limit);
       return lite ? picked.map(liteBill) : picked;
     },
 
@@ -509,11 +509,11 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
-    async listPayments(limit, customerId) {
+    async listPayments(limit, customerId, { skip = 0 } = {}) {
       return db.payments
         .filter((p) => (customerId ? p.customerId === customerId : true))
         .sort((a, b) => b.at.localeCompare(a.at))
-        .slice(0, limit)
+        .slice(skip, skip + limit)
         .map((p) => ({ ...p }));
     },
 
@@ -544,12 +544,12 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         .map(toCustomer);
     },
 
-    async listQuotations(limit, customerId) {
+    async listQuotations(limit, customerId, { skip = 0, lite } = {}) {
       return db.quotations
         .filter((q) => (customerId ? q.customer?.id === customerId : true))
         .sort((a, b) => b.no - a.no)
-        .slice(0, limit)
-        .map((q) => ({ ...q }));
+        .slice(skip, skip + limit)
+        .map((q) => (lite ? liteBill(q) : { ...q }));
     },
 
     async getQuotation(no) {

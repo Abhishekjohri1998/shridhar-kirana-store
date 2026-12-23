@@ -1,4 +1,5 @@
 import { billTotal, isPriceOnly, roundLines } from './doc';
+import { groupLinesByCategory } from './stock';
 import { receiptStyleOf } from './types';
 import type { Bill, BillLine, Customer, Ink, StockTicks } from './types';
 
@@ -22,9 +23,8 @@ export type Draft = {
   /** What has been typed into the customer boxes but not yet attached to anybody. */
   typed: { name: string; nameKn: string; phone: string };
   paidInput: string;
+  /** The balance lines print: set by itself, whenever the customer owes or is left owing something. */
   printBalance: boolean;
-  /** Whether the shopkeeper has set the print-balance switch themselves, so it stops suggesting. */
-  printBalanceTouched: boolean;
   /** The bill's own note, which prints under the totals. Travels with the bill like the payment. */
   note: string;
   /** Item descriptions left off the customer's copy (Bill.hideNames). Absent on older drafts. */
@@ -61,6 +61,11 @@ export type Draft = {
   editsQuotation?: number;
   /** The saved bill this tab is editing (History -> Edit): Save updates it instead of a new one. */
   editsBill?: EditTarget;
+  /**
+   * While Group by has moved this bill's lines: their ids in the order they were written, so that
+   * switching it off puts every line back where it was (build 118). Absent when nothing was moved.
+   */
+  order?: string[];
 };
 
 /**
@@ -97,7 +102,6 @@ export function emptyDraft(id: string): Draft {
     typed: { name: '', nameKn: '', phone: '' },
     paidInput: '',
     printBalance: false,
-    printBalanceTouched: false,
     note: '',
     draftId: newDraftId(),
     givenAt: {},
@@ -129,11 +133,60 @@ export function reviveDraft(raw: Draft): Draft {
     fromQuotation: typeof raw.fromQuotation === 'number' && raw.fromQuotation > 0 ? raw.fromQuotation : undefined,
     editsQuotation: raw.kind === 'quotation' && typeof raw.editsQuotation === 'number' && raw.editsQuotation > 0 ? raw.editsQuotation : undefined,
     editsBill: raw.editsBill && typeof raw.editsBill.no === 'number' && raw.editsBill.no > 0 ? raw.editsBill : undefined,
+    order: Array.isArray(raw.order) && raw.order.every((id) => typeof id === 'string') ? raw.order : undefined,
   };
+}
+
+/** The bill's lines, by id, in the order they were written: what was known, then the lines added since. */
+function writtenOrder(d: Draft): string[] {
+  // A blank line is where the next item goes: it takes its place in the order once it is filled.
+  const used = d.lines.filter((l) => lineHasSomething(l) || l.stockItemId || l.nameEn.trim()).map((l) => l.itemId);
+  const here = new Set(used);
+  const known = (d.order ?? []).filter((id) => here.has(id));
+  const had = new Set(known);
+  return [...known, ...used.filter((id) => !had.has(id))];
+}
+
+/**
+ * Group by, on: the bill's lines sorted by category, with the order they were written in kept
+ * beside them (build 118). The same draft when nothing moves.
+ */
+export function groupDraft(d: Draft): Draft {
+  const lines = groupLinesByCategory(d.lines);
+  return lines === d.lines ? d : { ...d, order: writtenOrder(d), lines };
+}
+
+/**
+ * Group by, off: every line back where it was written, lines added since after them, blank lines
+ * last (build 118, the shop's asking: "if it is deselected it should return to its original
+ * state"). The same draft when Group by never moved anything on it.
+ */
+export function ungroupDraft(d: Draft): Draft {
+  if (!d.order) return d;
+  const { order: _done, ...rest } = d;
+  const at = new Map(writtenOrder(d).map((id, i) => [id, i]));
+  const place = (l: BillLine) => at.get(l.itemId) ?? Number.MAX_SAFE_INTEGER;
+  // Sorting is stable, so blank lines keep their own order at the foot.
+  return { ...rest, lines: [...d.lines].sort((a, b) => Math.sign(place(a) - place(b))) };
 }
 
 /** How big a draft sent to stock may get, handwriting and all. */
 export const STOCK_DRAFT_MAX_BYTES = 40_000;
+
+/** How often a bill waiting in another tab is mentioned to stock again, so its worker screen keeps it. */
+export const STOCK_PARKED_MS = 60_000;
+/**
+ * The bills in the other tabs that stock is due to hear of (build 118): changed since it was last
+ * told, or not mentioned for a minute. The worker screen shows the bills open at the counter and no
+ * others, and until now only the bill showing was sent: one waiting in a tab dropped off the list.
+ */
+export function parkedToTell(list: readonly Draft[], showing: string, told: ReadonlyMap<string, { d: Draft; at: number }>, now = Date.now()): Draft[] {
+  return list.filter((d) => {
+    if (d.draftId === showing || !d.lines.some(lineHasSomething)) return false;
+    const last = told.get(d.draftId);
+    return !last || last.d !== d || now - last.at >= STOCK_PARKED_MS;
+  });
+}
 
 /** Ink with its points rounded to whole units and every `step`th point kept. */
 function slimInk(ink: Ink, step: number): Ink {

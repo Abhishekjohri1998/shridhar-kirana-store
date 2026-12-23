@@ -33,3 +33,4 @@ export * from './customerFilters';
 export * from './billPdf';
 export * from './balance';
 export * from './qr';
+export * from './pages';

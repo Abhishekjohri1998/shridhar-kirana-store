@@ -70,7 +70,7 @@ export function useStockSuggest() {
       api.stockItems(q, SUGGEST_LIMIT)
         // Nothing for the name alone: what was typed, whole, in case the number is the name.
         .then(async (r) => (listOf(r).length || q === whole ? listOf(r) : listOf(await api.stockItems(whole, SUGGEST_LIMIT))))
-        .then((list) => { if (alive) setItems(list); })
+        .then((list) => { if (alive) { learn(list); setItems(list); } })
         .catch(() => { if (alive) setItems([]); });
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
@@ -90,7 +90,31 @@ export function useStockSuggest() {
    */
   const priceSeq = useRef<Record<string, number>>({});
   const bumpPrice = (key: string) => { priceSeq.current[key] = (priceSeq.current[key] ?? 0) + 1; };
-  /** Each picked line's units, for its unit menu. Lost on a reload; loadUnits asks stock again. */
+  /*
+   * Units by stock's item id, the default selling unit first (build 118). One entry per item, shared
+   * by every line of it and renewed by each search, pick, scan and unit menu: kept per line, as
+   * before, a line held the units it was picked with, so an item whose selling unit was changed in
+   * stock went on showing the old default's colours, and a line that came back after a restart, or
+   * from a quotation or another device, had no colour at all.
+   */
+  const book = useRef(new Map<string, StockUnit[]>());
+  const [, redraw] = useState(0);
+  const learn = (list: readonly StockItem[]) => {
+    let onBill = false;
+    for (const item of list) {
+      const lines = cart.current.filter((l) => l.stockItemId === item.id);
+      const old = book.current.get(item.id);
+      const fresh = unitsSellFirst(item);
+      // A unit found by its barcode or its other name is not in every answer: kept while a line is in it.
+      const used = (old ?? []).filter((u) => !fresh.some((x) => x.code === u.code) && lines.some((l) => l.unit === u.code));
+      const now = used.length ? [...fresh, ...used] : fresh;
+      if (old && JSON.stringify(old) === JSON.stringify(now)) continue;
+      book.current.set(item.id, now);
+      if (lines.length) onBill = true;
+    }
+    if (onBill) redraw((n) => n + 1);
+  };
+  /** Units of a typed line whose name stock turned out to know, by the line (loadUnits). */
   const [units, setUnits] = useState<Record<string, StockUnit[]>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   /**
@@ -176,7 +200,7 @@ export function useStockSuggest() {
       remember(line.itemId, { qtyByHand: true });
     } else if (line.qty > 0 && line.qty !== 1) remember(line.itemId, { qtyByHand: true });
     handRate.current.delete(line.itemId);
-    setUnits((m) => ({ ...m, [line.itemId]: unitsSellFirst(item) }));
+    learn([item]);
     setBounds((b) => ({ ...b, [line.itemId]: { min: unit.min, max: unit.max } }));
     setQuoteWarn((w) => ({ ...w, [line.itemId]: null }));
     closeFor(line.itemId);
@@ -251,6 +275,7 @@ export function useStockSuggest() {
       list = await api.stockItems(typed.trim())
         .then((r) => (Array.isArray(r.items) ? r.items : []))
         .catch(() => [] as StockItem[]);
+      learn(list);
       // Where the line is now, and still what was asked about: lines above may have gone, or the
       // shopkeeper may have written something else in it, while stock was answering.
       const at = cart.current.findIndex((l) => l.itemId === line.itemId);
@@ -277,6 +302,7 @@ export function useStockSuggest() {
   const addScanned = async (item: StockItem): Promise<{ more: boolean; qty: number; key: string } | null> => {
     const unit = pickUnitOf(item);
     if (!unit) return null;
+    learn([item]);
     // The slip keeps a blank line at its foot, topped up a render after each fill: wait for it.
     for (let tries = 0; tries < 10; tries += 1) {
       const lines = cart.current;
@@ -307,11 +333,49 @@ export function useStockSuggest() {
   };
 
   /** The units a picked line can switch between, once known. */
-  const unitsFor = (line: BillLine): StockUnit[] => units[line.itemId] ?? [];
+  const unitsFor = (line: BillLine): StockUnit[] =>
+    (line.stockItemId ? book.current.get(line.stockItemId) : units[line.itemId]) ?? [];
 
-  /** After a reload the menu is empty: find the line's item in stock again, by its id. */
+  /*
+   * Picked lines whose units are not known here -- after a restart, or a bill from a quotation or
+   * another device -- are asked for quietly, all in one go, so their unit buttons have their colour.
+   */
+  const asked = useRef(new Map<string, number>());
+  const [askAgain, setAskAgain] = useState(0);
+  const missing = on
+    ? [...new Set(shop.cart.map((l) => l.stockItemId ?? '').filter((id) => id && !book.current.has(id)))].slice(0, 60).join(',')
+    : '';
+  useEffect(() => {
+    const ids = missing.split(',').filter((id) => id && Date.now() - (asked.current.get(id) ?? 0) > 60_000);
+    if (!ids.length) return undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      for (const id of ids) asked.current.set(id, Date.now());
+      api.stockUnits(ids)
+        .then((r) => learn(Array.isArray(r.items) ? r.items : []))
+        // Stock starting up, or no network yet: once more in a while.
+        .catch(() => { again = setTimeout(() => setAskAgain((n) => n + 1), 61_000); });
+    }, 300);
+    return () => { clearTimeout(timer); clearTimeout(again); };
+  }, [missing, askAgain]);
+
+  /** The unit menu opens: this item's units as stock has them now. By name when stock has no such id. */
   const loadUnits = (line: BillLine) => {
-    if (!on || units[line.itemId]) return;
+    if (!on) return;
+    const id = line.stockItemId;
+    if (id) {
+      void api.stockUnits([id])
+        .then((r) => {
+          const got = Array.isArray(r.items) ? r.items : [];
+          if (got.length) learn(got);
+          else if (!book.current.has(id)) findUnits(line);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (!units[line.itemId]) findUnits(line);
+  };
+  const findUnits = (line: BillLine) => {
     const id = line.stockItemId;
     const name = (line.nameEn || line.nameKn).trim();
     if (!name) return;
@@ -323,7 +387,9 @@ export function useStockSuggest() {
           ? list.find((x) => x.id === id)
           : list.find((x) => [x.nameEn, x.nameKn].some((n) => (n ?? '').trim().toLowerCase() === name.toLowerCase()));
         if (!hit) return;
-        if (!id) found.current[line.itemId] = hit;
+        learn([hit]);
+        if (id) return;
+        found.current[line.itemId] = hit;
         setUnits((m) => ({ ...m, [line.itemId]: unitsSellFirst(hit) }));
       })
       .catch(() => undefined);

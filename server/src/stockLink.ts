@@ -62,6 +62,13 @@ export async function stockItems(q: string, limit: number): Promise<StockItem[]>
   return isObj(got) && Array.isArray(got.items) ? (got.items as StockItem[]) : [];
 }
 
+/** Items by stock's id, for the units of lines already on a bill. Empty when off or failed. */
+export async function stockItemsById(ids: string[]): Promise<StockItem[]> {
+  if (!ids.length) return [];
+  const got = await ask<{ items?: unknown }>('/items?ids=' + encodeURIComponent(ids.join(',')));
+  return isObj(got) && Array.isArray(got.items) ? (got.items as StockItem[]) : [];
+}
+
 /** Stock's rate for this many of this unit, slabs applied. Null when stock has no answer. */
 export async function stockQuote(item: string, unit: string, qty: number): Promise<StockQuote | null> {
   const got = await ask<StockQuote>(

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import {
-  balanceAsOf, customerName, money, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
+  backTo, balanceAsOf, customerName, money, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
 } from '@shridhar/shared';
 import { Dialog } from './Dialog';
 import { Button, ErrorText, Notice } from './ui';
@@ -30,9 +30,15 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment | null; o
     if (!payment) return undefined;
     let alive = true;
     api.getCustomer(payment.customerId)
-      .then((got) => {
+      .then(async (got) => {
+        // An old payment of a regular: every bill and payment since it, not only the last hundred.
+        const id = payment.customerId;
+        const [bills, payments] = await Promise.all([
+          backTo(got.bills, payment.at, (b) => b.no, (skip) => api.listBills(100, skip, id)),
+          backTo(got.payments ?? [], payment.at, (p) => p.id, (skip) => api.listPayments(100, skip, id)),
+        ]);
         if (!alive) return;
-        setWho({ customer: got.customer, balance: balanceAsOf(got.customer.balance, got.bills, got.payments ?? [], payment.at) });
+        setWho({ customer: got.customer, balance: balanceAsOf(got.customer.balance, bills, payments, payment.at) });
       })
       .catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };

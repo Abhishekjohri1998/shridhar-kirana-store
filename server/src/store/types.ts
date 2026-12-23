@@ -46,7 +46,12 @@ export type BillListOptions = {
   since?: number;
   /** Only bills edited after this time (ISO), for stock to catch edits of older bills. */
   editedAfter?: string;
+  /** Leave out this many of the newest: the next page of a list already read that far (build 118). */
+  skip?: number;
 };
+
+/** How payments and quotations are asked for: a page, and for quotations without the handwriting. */
+export type PageOptions = { skip?: number; lite?: boolean };
 
 /** What an edit of a saved bill brings: everything a new bill does, bar the device's ids. */
 export type BillEdit = Omit<NewBill, 'draftId' | 'clientId'> & {
@@ -212,7 +217,7 @@ export type Repo = {
   /** Takes a payment back out of the customer's figures. Idempotent; null when there is none. */
   cancelPayment(id: string): Promise<Payment | null>;
   /** Newest first, by when the money was received. */
-  listPayments(limit: number, customerId?: string): Promise<Payment[]>;
+  listPayments(limit: number, customerId?: string, options?: PageOptions): Promise<Payment[]>;
   /**
    * Build 110: each customer's old balances (payments of kind 'oldBalance', not cancelled) added up
    * as what they owed, i.e. minus the amounts, by customer id. Every payment counts, however many;
@@ -227,7 +232,7 @@ export type Repo = {
   lastPaidAt(customerId?: string): Promise<Record<string, string>>;
 
   /** Newest first; a customer's own when `customerId` is given. */
-  listQuotations(limit: number, customerId?: string): Promise<Quotation[]>;
+  listQuotations(limit: number, customerId?: string, options?: PageOptions): Promise<Quotation[]>;
   getQuotation(no: number): Promise<Quotation | null>;
   getQuotationByClientId(clientId: string): Promise<Quotation | null>;
   /**

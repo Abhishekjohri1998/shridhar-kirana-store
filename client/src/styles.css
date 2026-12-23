@@ -1336,8 +1336,8 @@ select.input {
 .bill-tab {
   display: flex;
   align-items: stretch;
-  flex: 0 1 auto;
-  min-width: 0;
+  /* Its own width always: beside the buttons they were squeezed to slivers. The row scrolls. */
+  flex: none;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: var(--paper-1);
@@ -1513,13 +1513,9 @@ select.input {
 
 .suggestion:hover { background: var(--brand-wash); }
 
-.pay-box {
-  background: var(--paper-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 12px;
-  margin-bottom: 10px;
-}
+/* The foot of a long list (build 118). */
+.more-row { display: flex; justify-content: center; padding: 12px 0; }
+.more-row .btn { min-width: 200px; }
 
 /* ---------------------------------------------------------------- stats */
 
@@ -1889,7 +1885,7 @@ select.input {
 .stock-unit-menu li + li .stock-unit-opt { border-top: 1px solid var(--line); }
 .stock-unit-opt[aria-current='true'] { font-weight: 700; }
 /* The chip Left and Right are on (build 67): the suggestion list's own highlight. */
-.stock-unit-opt.on { background: var(--brand-wash); }
+.stock-unit-opt.on { background: var(--brand-wash); box-shadow: inset 0 0 0 3px var(--ink-900); }
 /* Scrolls inside its own box: many matches no longer push the slip down off the screen. */
 .stock-list {
   max-height: min(340px, 40vh);
@@ -1940,7 +1936,7 @@ select.input {
 .calc-keys .pay-all { align-self: stretch; }
 
 /* Calculator billing (build 102). */
-.calc-bill-toggle.on { background: var(--brand-700); color: #fff; }
+.btn.plain.calc-bill-toggle.on, .btn.plain.calc-bill-toggle.on:hover { background: var(--brand-700); color: #fff; }
 .calc-pad { max-width: 520px; margin: 10px auto; padding: 10px; background: var(--paper-1); border: 1px solid var(--line); border-radius: var(--r-md); outline: none; }
 .calc-pad:focus { border-color: var(--brand-500); }
 .calc-pad-screen { background: var(--paper-0); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 12px; text-align: right; margin-bottom: 8px; }

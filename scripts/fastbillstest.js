@@ -708,7 +708,8 @@ function timeline() {
   eq('nothing, nothing', shared.customerTimeline([], []).length, 0);
   for (const f of ['client/src/pages/CustomersPage.tsx', 'mobile/src/screens/CustomersScreen.tsx']) {
     const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    check(f + ': one list, by date', src.includes('customerTimeline(open.bills, open.payments ?? []).map(') && !src.includes('open.bills.map('));
+    check(f + ': one list, by date', src.includes('timeline.entries.map(') && !src.includes('open.bills.map('));
+    check(f + ': a few rows at a time, with Show more (build 118)', src.includes('useTimeline(open, setOpen)') && src.includes('<MoreRow left={timeline.left}'));
   }
 }
 
@@ -854,7 +855,7 @@ function build114() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupLinesByCategory(next) : next;') && src.includes('...(category ? { category } : {}),'));
+    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupDraft(next) : next;') && src.includes('...(category ? { category } : {}),'));
     check(f + ': typing over a picked line drops its category', src.includes('const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;'));
   }
   for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
@@ -899,7 +900,7 @@ function build115() {
     check(name + ': the summary: today, old balance, grand total, paid, remaining', ['sum.today', 'sum.old', 'sum.grand', 'sum.paid', 'sum.left'].every((k) => src.includes("t('" + k + "')")));
     check(name + ': remaining typed sets paid', src.includes('const p = round2(walkIn + shop.cartTotal - n);') && src.includes('if (p >= 0) shop.setPaidInput(String(p));'));
     check(name + ': editing only after ✏️', src.includes('sumEdit ?'));
-    check(name + ': the grouping switch', src.includes('const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow();'));
+    check(name + ': the grouping switch', src.includes('shop.setGroupOn(!shop.groupOn)'));
     check(name + ': units in their size\'s colour', src.includes('unitTone('));
   }
   // Paid / remaining interlinked: owed 210, today 290 -> remaining 100 means 400 paid.
@@ -925,7 +926,7 @@ function build115() {
   check('settings: the quotation-only switch, both apps', rd('mobile/src/screens/SettingsScreen.tsx').includes('shop.setQuoteOnly(v)') && rd('client/src/pages/SettingsPage.tsx').includes('shop.setQuoteOnly(e.target.checked)'));
 
   // History: a payment opens.
-  check('history: a payment opens, tablet', rd('mobile/src/screens/HistoryScreen.tsx').includes('onPress={() => setOpenPay(row.pay)}'));
+  check('history: a payment opens, tablet', rd('mobile/src/screens/HistoryScreen.tsx').includes('onPress={() => setOpenPay(p)}'));
   check('history: a payment opens, web', rd('client/src/pages/HistoryPage.tsx').includes('onClick={() => setOpenPay(pay)}'));
 
   // Speed: open bills written only when changed; live bills packed once and redrawn only on a change.
@@ -1011,8 +1012,70 @@ function build117() {
   check('nothing to group: the same array', (() => { const a = [L('a'), L('b')]; return shared.groupLinesByCategory(a) === a; })());
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the whole bill grouped', src.includes('return groupRef.current ? groupLinesByCategory(next) : next;'));
-    check(f + ': switching Group by on groups the bill now', src.includes('const groupNow = useCallback(() => setCart((prev) => groupLinesByCategory(prev)), [setCart]);'));
+    check(f + ': a pick keeps the whole bill grouped', src.includes('return groupRef.current ? groupDraft(next) : next;'));
+    check(f + ': the switch moves the open bills at once, both ways', src.includes('!on ? ungroupDraft(d) :') && src.includes(': groupDraft(d)'));
+    check(f + ': the balance lines are nobody\'s switch now', !src.includes('printBalanceTouched'));
+  }
+
+  // Group by, off again (build 118): every line back where it was written.
+  {
+    const W = (n, category) => ({ itemId: n, nameEn: n, nameKn: '', qty: 1, rate: 5, ...(category ? { category } : {}) });
+    const blank = { itemId: 'blank', nameEn: '', nameKn: '', qty: 0, rate: 0 };
+    const written = [W('Baba', 'Pan Masala'), W('Ravaa', 'Grocery'), W('Star', 'Pan Masala'), W('typed'), W('Bombay', 'Grocery'), blank];
+    const draft = { ...shared.emptyDraft('d1'), lines: written };
+    const on = shared.groupDraft(draft);
+    eq('on: grouped', names(on.lines), ['Baba', 'Star', 'Ravaa', 'Bombay', 'typed', 'blank']);
+    const off = shared.ungroupDraft(on);
+    eq('off: as it was written', names(off.lines), names(written));
+    check('and nothing left behind', !('order' in off) && shared.ungroupDraft(off) === off);
+    check('off on a bill never grouped: untouched', shared.ungroupDraft(draft) === draft);
+    check('nothing to group: untouched, no order kept', (() => { const d = { ...draft, lines: [W('a', 'x'), W('b', 'y')] }; return shared.groupDraft(d) === d; })());
+    // Written while grouped: a pick goes to its group, a typed line to the foot; one line removed, one changed.
+    const more = shared.groupDraft({ ...on, lines: [...on.lines.filter((l) => l.itemId !== 'Ravaa' && l.itemId !== 'blank').map((l) => (l.itemId === 'Star' ? { ...l, qty: 7 } : l)), W('Siddu', 'Pan Masala'), W('late'), blank] });
+    eq('on, with more written: still grouped', names(more.lines), ['Baba', 'Star', 'Siddu', 'Bombay', 'typed', 'late', 'blank']);
+    const back = shared.ungroupDraft(more);
+    eq('off: the first lines as written, then the new ones as they came', names(back.lines), ['Baba', 'Star', 'typed', 'Bombay', 'Siddu', 'late', 'blank']);
+    eq('and a line changed meanwhile keeps its change', back.lines[1].qty, 7);
+    const again = shared.ungroupDraft(shared.groupDraft(shared.ungroupDraft(shared.groupDraft(draft))));
+    eq('on, off, on, off: still as written', names(again.lines), names(written));
+    const kept = shared.reviveDraft(JSON.parse(JSON.stringify(on)));
+    eq('the order lives through a restart of the app', names(shared.ungroupDraft(kept).lines), names(written));
+    check('a spoiled order is dropped, not trusted', shared.reviveDraft({ ...on, order: [1, null] }).order === undefined && shared.reviveDraft({ ...on, order: 'x' }).order === undefined);
+    check('the total does not move', shared.draftTotal(on) === shared.draftTotal(off));
+  }
+
+  // Every bill open at the counter stays on the workers' list, not only the one showing (build 118).
+  {
+    const line = { itemId: 'a', nameEn: 'Rice', nameKn: '', qty: 1, rate: 5 };
+    const D = (id, lines = [line]) => ({ ...shared.emptyDraft(id), draftId: id, lines });
+    const [a, b, c] = [D('a'), D('b'), D('c', [])];
+    const ids = (told, now) => shared.parkedToTell([a, b, c], 'a', new Map(told), now).map((d) => d.draftId);
+    eq('a waiting bill never told: told now; the one showing and an empty one: not', ids([], 1000), ['b']);
+    eq('told a moment ago: quiet', ids([['b', { d: b, at: 1000 }]], 5000), []);
+    eq('a minute on: again', ids([['b', { d: b, at: 1000 }]], 61_000), ['b']);
+    eq('changed since: at once', ids([['b', { d: { ...b }, at: 1000 }]], 2000), ['b']);
+    for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
+      check(f + ': the other tabs are told to stock too', rd(f).includes('for (const x of parkedToTell(openRef.current, d.draftId, stockTold.current)) void pushDraft(x);'));
+    }
+  }
+
+  // Long lists in pages (build 118).
+  {
+    const at = (d) => '2026-12-' + String(d).padStart(2, '0') + 'T10:00:00.000Z';
+    const key = (r) => r.no;
+    const row = (no, more) => ({ no, at: at(no), ...more });
+    eq('pages join, each row once, the freshest copy', shared.joinPages(key, [row(5, { v: 2 }), row(4)], [row(5, { v: 1 }), row(4), row(3)]).map((r) => r.no + ':' + (r.v ?? '')), ['5:2', '4:', '3:']);
+    eq('two lists, both with more: back to the nearer end', shared.loadedFrom([{ rows: [row(9), row(6)], more: true }, { rows: [row(8), row(2)], more: true }]), at(6));
+    eq('a whole list does not hold the other back', shared.loadedFrom([{ rows: [row(9), row(6)], more: false }, { rows: [row(8), row(2)], more: true }]), at(2));
+    eq('all read: from the start', shared.loadedFrom([{ rows: [row(9)], more: false }, { rows: [], more: true }]), '');
+    const same = (f) => rd(f).replace(/keeps an identical copy in \S+; change both/, '');
+    for (const f of ['usePages.ts', 'useStockSuggest.ts']) {
+      check(f + ': the two apps\' copies are the same', same('mobile/src/lib/' + f).replace(/The (web|tablet) app/, '') === same('client/src/lib/' + f).replace(/The (web|tablet) app/, ''));
+    }
+    for (const f of ['mobile/src/screens/BillScreen.tsx', 'client/src/pages/BillPage.tsx']) {
+      const src = rd(f);
+      check(f + ': the Paid now box is gone, the payment rows stay', !/pay-box|payBox|bill\.paidNow|bill\.printBalance/.test(src) && src.includes("t('sum.paid')") && src.includes("t('sum.left')"));
+    }
   }
 
   // Unit colours: the default selling unit one colour, smaller lighter, bigger brighter.
@@ -1040,7 +1103,7 @@ function build117() {
   // Payment details as rows of the item list, figures under PRICE.
   const tab = rd('mobile/src/screens/BillScreen.tsx');
   const sheetEnd = tab.indexOf('</ScrollView>\n          <ScrollPad scrollTo={padScroll}');
-  const sumAt = tab.indexOf('<View style={styles.sumBlock}>');
+  const sumAt = tab.indexOf('style={styles.sumBlock}');
   check('tablet: the payment rows are inside the item list, after its lines', sumAt > tab.indexOf('{shop.cart.map((line, index) => {') && sumAt < sheetEnd);
   check('tablet: no figures strip in the footer any more', !tab.includes('styles.sumRow') && !tab.includes('sumCell'));
   check('tablet: each row laid out like an item row', /function SumLine[\s\S]{0,600}styles\.colNo[\s\S]{0,80}styles\.colTick[\s\S]{0,200}styles\.colPrice[\s\S]{0,120}styles\.colIcon/.test(tab));
@@ -1086,7 +1149,7 @@ function build117b() {
   check('payments list carries the customer name', routes.includes('customerName: names.get(p.customerId)'));
   for (const p of ['mobile/src/screens/HistoryScreen.tsx', 'client/src/pages/HistoryPage.tsx']) {
     const s = rd(p);
-    check(p + ': bills and payments name the customer', s.includes("(bill.customer?.name ? ' · ' + bill.customer.name : '')") && /pay\.customerName \? ' · ' \+ (row\.)?pay\.customerName/.test(s));
+    check(p + ': bills and payments name the customer', s.includes("(bill.customer?.name ? ' · ' + bill.customer.name : '')") && /(pay|p)\.customerName \? ' · ' \+ (pay|p)\.customerName/.test(s));
   }
   // Towns renamed for everyone in them.
   check('server: rename a town', routes.includes("api.post('/customers/towns/rename'"));
@@ -1388,6 +1451,40 @@ async function main() {
     eq('PATCH turns it off', (await call('/bills/' + plain.no, 'PATCH', { hideNames: false })).body.hideNames, undefined);
     eq('other fields are refused', (await call('/bills/' + plain.no, 'PATCH', { hideNames: true, total: 1 })).status, 400);
     eq('a missing bill is 404', (await call('/bills/999999', 'PATCH', { hideNames: true })).status, 404);
+
+    console.log('\nLists a page at a time, without handwriting (build 118)');
+    {
+      const at = (d) => '2026-12-' + String(d).padStart(2, '0') + 'T10:00:00.000Z';
+      const key = (r) => r.no;
+      const world = Array.from({ length: 25 }, (_, i) => ({ no: 25 - i, at: at(25 - i) }));
+      const asks = [];
+      const ask = async (skip) => { asks.push(skip); return world.slice(skip, skip + 10); };
+      eq('back to a day: pages until it is covered', (await shared.backTo(world.slice(0, 10), at(9), key, ask, 10)).length, 20);
+      eq('no more asked than needed', asks, [10]);
+      eq('back past the first row: all of it, then it stops', (await shared.backTo(world.slice(0, 10), at(0), key, ask, 10)).length, 25);
+      asks.length = 0;
+      eq('a short list is whole: nothing asked', [(await shared.backTo(world.slice(0, 4), at(0), key, ask, 10)).length, asks.length], [4, 0]);
+      eq('a server from before pages sends the first again: it stops', (await shared.backTo(world.slice(0, 10), at(0), key, async () => world.slice(0, 10), 10)).length, 10);
+      const who = (await call('/customers', 'POST', { name: 'Paged', phone: '9876500118' })).body;
+      const ink = { w: 300, h: 60, strokes: [[1, 1, 50, 50, 90, 10]] };
+      const nos = [];
+      for (let i = 0; i < 7; i++) nos.push((await call('/bills', 'POST', { lines: [{ itemId: 'x' + i, nameEn: '', nameKn: '', qty: 1, rate: 10 + i, ink }], customerId: who.id, paid: 1 })).body.no);
+      for (let i = 0; i < 5; i++) await call('/customers/' + who.id + '/payments', 'POST', { amount: 1 + i });
+      for (let i = 0; i < 5; i++) await call('/quotations', 'POST', { lines: [{ itemId: 'q' + i, nameEn: '', nameKn: '', qty: 1, rate: 3, ink }], customerId: who.id });
+      const newest = [...nos].reverse();
+      eq('the first page, as an older app asks', (await call('/bills?lite=1&limit=3')).body.map((b) => b.no), newest.slice(0, 3));
+      eq('the next one', (await call('/bills?lite=1&limit=3&skip=3')).body.map((b) => b.no), newest.slice(3, 6));
+      eq('a customer\'s, past the last: nothing', (await call('/bills?lite=1&limit=3&skip=7&customerId=' + who.id)).body, []);
+      const p1 = (await call('/payments?limit=3&customerId=' + who.id)).body;
+      const p2 = (await call('/payments?limit=3&skip=3&customerId=' + who.id)).body;
+      check('payments: five in two pages, none twice', p1.length === 3 && p2.length === 2 && new Set([...p1, ...p2].map((p) => p.id)).size === 5);
+      const q2 = (await call('/quotations?limit=3&skip=3')).body;
+      check('quotations: the rest of them, marked handwritten, no strokes sent', q2.length === 2 && q2.every((q) => q.lines[0].hasInk === true && !('ink' in q.lines[0])), JSON.stringify(q2));
+      eq('a skip that is no number is refused', (await call('/bills?skip=abc')).status, 400);
+      const got = (await call('/customers/' + who.id)).body;
+      check('a customer comes with their bills but not the strokes', got.bills.length === 7 && got.bills.every((b) => b.hasInk === true && b.lines[0].hasInk === true && !('ink' in b.lines[0])));
+      eq('which each bill still has', (await call('/bills/' + nos[0])).body.lines[0].ink.strokes.length, 1);
+    }
 
     console.log('\nReceipt style on the server (migration and reprint)');
     eq('a fresh shop reads normal', (await call('/settings')).body.receiptStyle, 'normal');

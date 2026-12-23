@@ -786,13 +786,6 @@ export function buildReceipt(
     );
   }
 
-  if (quotation) {
-    rows.push(
-      { t: 'space', h: 2 },
-      { t: 'center', text: labels.quoteNote, size: 22, bold: true },
-    );
-  }
-
   rows.push(
     { t: 'sep' },
     { t: 'space', h: 3 },

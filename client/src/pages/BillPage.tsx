@@ -589,19 +589,16 @@ export function BillPage() {
   const carried = carriedBalance(showBalance, shop.customer ? walkIn : 0);
   const grandTotal = round2(shop.cartTotal + carried - advance);
 
-  // Suggest printing the balance when there is one -- but stop suggesting once the shopkeeper has
-  // made the choice themselves, otherwise editing a price would silently re-tick the box.
   useEffect(() => {
-    if (shop.printBalanceTouched) return;
     /*
-     * On when there is anything to say about a balance at all -- what they walked in owing, or
+     * Always by itself (build 118: the box with its switch is gone, at the shop's asking). On when there is anything to say about a balance at all -- what they walked in owing, or
      * what they leave owing. It used to look only at what was left, so paying an old debt off in
      * full switched the balance lines back off: the slip lost the line explaining the larger
      * total and printed TOTAL 150 against Paid 600. The bill that settles an account is exactly
      * the one the customer most needs the arithmetic on.
      */
     const anyBalance = walkIn !== 0 || balanceAfter !== 0;
-    shop.setPrintBalance(shop.customer != null && anyBalance, false);
+    shop.setPrintBalance(shop.customer != null && anyBalance);
   }, [shop, balanceAfter]);
 
   /** Lines that carry something. The trailing blank is scaffolding, not a purchase. */
@@ -1004,8 +1001,9 @@ export function BillPage() {
         <button type="button" className={'btn plain calc-bill-toggle' + (calcOn ? ' on' : '')} aria-pressed={calcOn} onClick={() => setCalcOn(!calcOn)}>
           🧮 {t('calc.bill')}
         </button>
-        {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
-        <button type="button" className={'btn plain calc-bill-toggle' + (shop.groupOn ? ' on' : '')} aria-pressed={shop.groupOn} onClick={() => { const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow(); }}>
+        {/* On: the lines sorted by category, and kept so as items are picked. Off: back in the order they
+            were written (build 118). */}
+        <button type="button" className={'btn plain calc-bill-toggle' + (shop.groupOn ? ' on' : '')} aria-pressed={shop.groupOn} onClick={() => shop.setGroupOn(!shop.groupOn)}>
           🗂 {t('bill.groupOn')}
         </button>
         {/* Bills open on the shop's other devices (build 111): only when there are some. */}
@@ -1269,6 +1267,7 @@ export function BillPage() {
                                       <button
                                         type="button"
                                         className={'stock-unit-opt' + (at === unitHi ? ' on' : '')}
+                                        style={toneCss(stock.unitsFor(line), u.code)}
                                         aria-current={u.code === line.unit}
                                         onClick={() => {
                                           clearTyped(line.itemId);
@@ -1286,6 +1285,7 @@ export function BillPage() {
                                   <button
                                     type="button"
                                     className={'stock-unit-opt' + (unitHi === stock.unitsFor(line).length ? ' on' : '')}
+                                    style={toneCss([], FALLBACK_UNIT)}
                                     aria-current={(line.unit || FALLBACK_UNIT) === FALLBACK_UNIT}
                                     onClick={() => {
                                       stock.chooseNos(index, line);
@@ -1485,7 +1485,13 @@ export function BillPage() {
                 ) : null}
                 <div className="sum-line strong"><span className="sum-name">{t('sum.grand')}</span><strong className="sum-fig sum-grand">{money(sumGrand)}</strong></div>
                 <div className="sum-line">
-                  <span className="sum-name">{t('sum.paid')}</span>
+                  <span className="sum-name">
+                    {t('sum.paid')}
+                    {/* Cash is counted out in notes, so it can be typed as one: 100+50+20. */}
+                    {sumEdit && looksLikeSum(paid) && evaluateAmount(paid) != null ? (
+                      <span className="calc-result">= {money(evaluateAmount(paid) as number)}</span>
+                    ) : null}
+                  </span>
                   {sumEdit ? (
                     <input className="input sum-input sum-fig" inputMode="decimal" aria-label={t('sum.paid')} value={paid} placeholder="0"
                       onFocus={(e) => e.target.select()}
@@ -1597,59 +1603,7 @@ export function BillPage() {
         {shop.fromQuotation != null && !shop.quotationMode ? (
           <p className="notice small" style={{ margin: '10px 0 0' }}>{t('bill.fromQuotation', { no: shop.fromQuotation })}</p>
         ) : null}
-        {/* Part payment and the balance line, which the shop wants optional per bill. Not on a
-            quotation: nothing is paid on one. */}
-        {shop.customer && !shop.quotationMode ? (
-          <div className="pay-box">
-            <div className="row">
-              <label className="field grow" style={{ marginBottom: 0 }}>
-                <span className="pay-label">{t('bill.paidNow')}</span>
-                <input
-                  className="input"
-                  inputMode="decimal"
-                  value={paid}
-                  onChange={(e) => shop.setPaidInput(e.target.value)}
-                  placeholder={t('bill.paidNone')}
-                />
-                {/* Cash is counted out in notes, so it can be typed as one: 100+50+20. */}
-                {looksLikeSum(paid) && evaluateAmount(paid) != null ? (
-                  <span className="calc-result">= {money(evaluateAmount(paid) as number)}</span>
-                ) : null}
-              </label>
-              {/* The settling figure, one click away. Blank still means today's shopping only,
-                  so clearing a debt has to be a thing the shopkeeper does on purpose. */}
-              {/* Today's bill paid, when there is an old balance besides (blank is nothing paid). */}
-              {toPay > 0 && round2(toPay) !== round2(grandTotal) ? (
-                <button type="button" className="pay-all" onClick={() => shop.setPaidInput(String(toPay))}>
-                  {t('bill.payToday', { amount: money(toPay) })}
-                </button>
-              ) : null}
-              {grandTotal > 0 ? (
-                <button
-                  type="button"
-                  className="pay-all"
-                  onClick={() => shop.setPaidInput(String(grandTotal))}
-                >
-                  {t('bill.payAll', { amount: money(grandTotal) })}
-                </button>
-              ) : null}
-              <span style={{ textAlign: 'right', minWidth: 96 }}>
-                <span className="muted small" style={{ display: 'block' }}>{t('bill.balanceAfter')}</span>
-                <strong style={{ fontSize: '1.1rem' }}>{paidValid ? money(balanceAfter) : '—'}</strong>
-              </span>
-            </div>
-            <label className="row" style={{ marginTop: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={showBalance}
-                onChange={(e) => shop.setPrintBalance(e.target.checked)}
-              />
-              <span className="small">{t('bill.printBalance')}</span>
-            </label>
-          </div>
-        ) : null}
-
-        {/* The bill's own note. Not inside the pay box: a walk-in cash sale is exactly the one
+        {/* The bill's own note, for a walk-in too: a cash sale is exactly the one
             that needs "to be collected Friday" written on it. */}
         <label className="field" style={{ marginTop: 10, marginBottom: 0 }}>
           <span className="pay-label">{t('bill.note')}</span>

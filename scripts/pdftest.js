@@ -105,7 +105,8 @@ console.log('\nWords, Kannada, quotations, hidden names, balance');
   check('Kannada headings', ['ಪ್ರಮಾಣ', 'ದರ', 'ಮೊತ್ತ'].every((w) => texts(kn).includes(w)));
   check('and the Kannada shop name', texts(kn)[0] === 'ಶ್ರೀಧರ');
   const q = S.billPdfPages(bill([line(1)], { kind: 'quotation' }), settings);
-  check('a quotation says so', texts(q).includes('QUOTATION') && texts(q).includes('Not a bill') && texts(q).includes('Quote #41'));
+  check('a quotation says so', texts(q).includes('QUOTATION') && texts(q).includes('Quote #41'));
+  check('and no longer "Not a bill" (the shop\'s asking, build 118)', !texts(q).some((w) => /not a bill/i.test(w)));
   const hidden = S.billPdfPages(bill([line(1, { nameKn: 'Secret item' })], { hideNames: true }), settings);
   check('descriptions hidden: no name', !texts(hidden).includes('Secret item'));
   const owed = S.billPdfPages(bill([line(1, { rate: 100 })], {

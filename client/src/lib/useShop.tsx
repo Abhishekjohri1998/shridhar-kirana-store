@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   tokenState,
-  lineHasSomething, groupLinesByCategory,
+  lineHasSomething, groupDraft, ungroupDraft, PAGE_SIZE,
   DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, emptyDraft, isDraftEmpty, makeT,
-  nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, mergeStockTicks,
+  nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, parkedToTell, mergeStockTicks,
   LINK_RETRY_MS, createLinkWatch, retryDelay, msUntilMidnight, SCREEN_REFRESH_MS, type LoadState, roundLines, shouldAutoHide, visibleInactive, dismissInactive,
   type Bill, type BillLine, type Customer, type Draft, type Ink, type Item, type Lang,
   type ReceiptLabels, type Settings, type T, type TodaySummary, type Quotation, quotationAsBill, type LiveDraft,
@@ -122,8 +122,6 @@ type Shop = {
   paidInput: string;
   /** Whether the paid and balance lines print on this bill. */
   printBalance: boolean;
-  /** False until the shopkeeper touches the checkbox, after which it stops being suggested. */
-  printBalanceTouched: boolean;
   /** Extra information about this sale, which prints under the totals. */
   note: string;
   /** Customers who have not been in for `settings.inactiveAfterDays`. */
@@ -205,7 +203,7 @@ type Shop = {
     id?: string; name: string; nameKn?: string; phone: string; address?: string; notes?: string;
   }) => Promise<Customer>;
   setPaidInput: (value: string) => void;
-  setPrintBalance: (value: boolean, fromUser?: boolean) => void;
+  setPrintBalance: (value: boolean) => void;
   setNote: (value: string) => void;
   /** Item descriptions left off this bill's printout, preview and shares. */
   hideNames: boolean;
@@ -214,9 +212,8 @@ type Shop = {
   calcOn: boolean;
   /** Lines kept grouped by stock category as items are picked (build 114; switch, build 115). Kept on this device. */
   groupOn: boolean;
+  /** On: the open bills are grouped at once. Off: every line goes back where it was (build 118). */
   setGroupOn: (on: boolean) => void;
-  /** Groups the open bill by category now (Group by switched on, build 117). */
-  groupNow: () => void;
   /** Every bill from this device is a quotation (build 115, Settings -> This device). */
   quoteOnly: boolean;
   setQuoteOnly: (on: boolean) => void;
@@ -342,7 +339,6 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const customerDraft = active.typed;
   const paidInput = active.paidInput;
   const printBalance = active.printBalance;
-  const printBalanceTouched = active.printBalanceTouched;
   const note = active.note;
   const hideNames = active.hideNames === true;
   const calcOn = active.calc === true;
@@ -352,9 +348,20 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const [quoteOnly, setQuoteOnlyState] = useState(() => {
     try { return localStorage.getItem(QUOTE_ONLY_KEY) === '1'; } catch { return false; }
   });
+  const groupRef = useRef(groupOn);
+  groupRef.current = groupOn;
+  /*
+   * Every open bill follows the switch at once (build 118): on, its lines go into their groups;
+   * off, they return to the order they were written in. A saved bill being edited in another tab
+   * is left as it was saved unless it is the one on screen.
+   */
   const setGroupOn = useCallback((on: boolean) => {
     setGroupOnState(on);
     try { localStorage.setItem(GROUP_KEY, on ? '1' : '0'); } catch { /* this visit only */ }
+    setParked((prev) => {
+      const list = prev.list.map((d) => (!on ? ungroupDraft(d) : d.editsBill && d.id !== prev.activeId ? d : groupDraft(d)));
+      return list.every((d, i) => d === prev.list[i]) ? prev : { ...prev, list };
+    });
   }, []);
   const setQuoteOnly = useCallback((on: boolean) => {
     setQuoteOnlyState(on);
@@ -366,7 +373,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    */
   useEffect(() => {
     if (quoteOnly && active.kind !== 'quotation' && !active.editsBill) {
-      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined }));
+      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', printBalance: false, fromQuotation: undefined }));
     }
   }, [quoteOnly, active.id, active.kind, active.editsBill, patchActive]);
   const quotationMode = active.kind === 'quotation';
@@ -433,17 +440,9 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     (value: boolean) => patchActive((d) => (d.printBalance === value ? d : { ...d, printBalance: value })),
     [patchActive],
   );
-  const setPrintBalanceTouched = useCallback(
-    (value: boolean) =>
-      patchActive((d) => (d.printBalanceTouched === value ? d : { ...d, printBalanceTouched: value })),
-    [patchActive],
-  );
 
 
-  const setPrintBalance = useCallback((value: boolean, fromUser = true) => {
-    setPrintBalanceState(value);
-    if (fromUser) setPrintBalanceTouched(true);
-  }, []);
+  const setPrintBalance = setPrintBalanceState;
 
   /** Changing who the bill is for resets the payment, which belonged to the previous customer. */
   const setCustomer = useCallback((next: Customer | null) => {
@@ -451,7 +450,6 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     setCustomerBalanceAt(null);
     setPaidInput('');
     setPrintBalanceState(false);
-    setPrintBalanceTouched(false);
     /*
      * When their balance was last added to, for the dated line on the slip. Asked for only when
      * there is a balance to date, so attaching a settled customer still costs no request, and
@@ -490,18 +488,22 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * before the bill is printed.
    *
    * A beat after each change, and a heartbeat while it is open so stock's ticks come back even
-   * when nobody is touching the counter. Only the bill showing is sent; a parked one goes quiet
-   * and stock lets it lapse. `stockSent` remembers what stock has been shown, so a bill that is
+   * when nobody is touching the counter. The bills waiting in the other tabs are mentioned once a
+   * minute (build 118): the worker screen lists every bill open here. `stockSent` remembers what stock has been shown, so a bill that is
    * cleared or closed can be taken off the worker screen at once; `stockSaved` remembers what was
    * printed, so a heartbeat already in flight cannot put a saved bill back up as a draft.
    */
   const stockSent = useRef(new Set<string>());
   const stockSaved = useRef(new Set<string>());
+  const stockTold = useRef(new Map<string, { d: Draft; at: number }>());
   const activeRef = useRef(active);
   activeRef.current = active;
+  const openRef = useRef(parked.list);
+  openRef.current = parked.list;
 
   const pushDraft = useCallback(async (d: Draft) => {
     if (stockSaved.current.has(d.draftId)) return;
+    stockTold.current.set(d.draftId, { d, at: Date.now() });
     // A quotation is not picked: the worker screen never sees one, and loses it if it was shown.
     // Nor is a saved bill being edited: stock reads the edit itself, from the bill.
     if (d.kind === 'quotation' || d.editsBill) {
@@ -536,6 +538,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     const timer = setInterval(() => {
       const d = activeRef.current;
       if (d.lines.some(lineHasSomething)) void pushDraft(d);
+      for (const x of parkedToTell(openRef.current, d.draftId, stockTold.current)) void pushDraft(x);
     }, 4000);
     return () => clearInterval(timer);
   }, [stockOn, signedIn, pushDraft]);
@@ -576,7 +579,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     try {
       const [loadedSettings, loadedBills, loadedToday] = await Promise.all([
         api.getSettings(),
-        api.listBills(100),
+        api.listBills(PAGE_SIZE),
         api.today(),
       ]);
       setSettings(loadedSettings);
@@ -710,7 +713,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       // Nothing is paid on a quotation and no balance prints: those belong to a sale. A bill made
       // from a quotation, turned back, changes that quotation rather than making another.
       const back = d.editsQuotation ?? d.fromQuotation;
-      return { ...d, kind: 'quotation', paidInput: '', printBalance: false, printBalanceTouched: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
+      return { ...d, kind: 'quotation', paidInput: '', printBalance: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
     });
   }, [patchActive]);
 
@@ -780,7 +783,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         ...(live.hideNames ? { hideNames: true } : {}),
         ...(live.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
       };
-      return { list: [...prev.list, fresh], activeId: fresh.id };
+      return { list: [...prev.list, groupRef.current ? groupDraft(fresh) : fresh], activeId: fresh.id };
     });
     return true;
   }, [parked.list.length]);
@@ -817,7 +820,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         ...(full.hideNames ? { hideNames: true } : {}),
         fromQuotation: q.no,
       };
-      return { list: [...prev.list, fresh], activeId: fresh.id };
+      return { list: [...prev.list, groupRef.current ? groupDraft(fresh) : fresh], activeId: fresh.id };
     });
     return true;
   }, [parked.list.length]);
@@ -858,7 +861,6 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         ...(full.hideNames ? { hideNames: true } : {}),
         paidInput: inFull ? '' : String(full.paid),
         printBalance: full.showBalance,
-        printBalanceTouched: true,
         editsBill: {
           no: full.no,
           at: full.at,
@@ -894,7 +896,6 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       typed: { name: '', nameKn: '', phone: '' },
       paidInput: '',
       printBalance: false,
-      printBalanceTouched: false,
     });
     setParked((prev) => {
       if (reuse && prev.list.some((d) => d.id === prev.activeId)) {
@@ -1139,16 +1140,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * Callers do anything else they do to this line BY INDEX before this, never after: once moved,
    * the index is another line's (useStockSuggest's pick sets a typed quantity first).
    */
-  const groupRef = useRef(groupOn);
-  groupRef.current = groupOn;
   const pickStockItem = useCallback((index: number, pick: StockPick) => {
-    setCart((prev) => {
-      const l = prev[index];
-      if (!l) return prev;
+    patchActive((d) => {
+      const l = d.lines[index];
+      if (!l) return d;
       const { stockItemId: _old, category: before, ...rest } = l;
       const category = pick.stockItemId && pick.category ? pick.category.trim() : '';
-      const next = [...prev];
-      next[index] = {
+      const lines = [...d.lines];
+      lines[index] = {
         ...rest,
         nameEn: pick.nameEn,
         nameKn: pick.nameKn,
@@ -1160,12 +1159,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       };
       // The whole bill, not only this line (build 117): lines there before Group by was on, or
       // brought from a quotation or another device, join their groups too.
-      return groupRef.current ? groupLinesByCategory(next) : next;
+      const next = { ...d, lines };
+      return groupRef.current ? groupDraft(next) : next;
     });
-  }, []);
-
-  /** Group by switched on (build 117): the open bill is sorted by category at once. */
-  const groupNow = useCallback(() => setCart((prev) => groupLinesByCategory(prev)), [setCart]);
+  }, [patchActive]);
 
   /** An empty line at the foot of the slip, so there is always somewhere to write next. */
   const addBlankLine = useCallback(() => {
@@ -1366,7 +1363,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart,
       cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, groupNow, quoteOnly, setQuoteOnly, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
@@ -1380,7 +1377,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
-      paidInput, printBalance, printBalanceTouched, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, groupNow, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
+      paidInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,

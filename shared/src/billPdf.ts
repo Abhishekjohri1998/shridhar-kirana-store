@@ -286,7 +286,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   const noteLines = note ? pdfWrap(labels.note + ': ' + note, 10, RIGHT - M, 6) : [];
   const totalsH = 12 + (roundOff !== 0 ? 22 : 0) + 30
     + (bill.showBalance ? 21 + (pay.old ? 21 : 0) + (pay.advance ? 21 : 0) + 44 : 0)
-    + (noteLines.length ? noteLines.length * 13 + 8 : 0) + (quotation ? 22 : 0) + 30;
+    + (noteLines.length ? noteLines.length * 13 + 8 : 0) + 30;
   if (y + totalsH > bottom) newPage(false);
   y += 12;
   const kv = (left: string, right: string, size: number, bold = false) => {
@@ -312,11 +312,6 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   if (noteLines.length) {
     y += 8;
     noteLines.forEach((line) => { text(M, y + 10, line, 10); y += 13; });
-  }
-  if (quotation) {
-    y += 8;
-    text(PDF_PAGE_W / 2, y + 12, labels.quoteNote, 12, { bold: true, align: 'center' });
-    y += 14;
   }
   const footer = pickLang(settings.footer, settings.footerKn, lang);
   if (footer) {

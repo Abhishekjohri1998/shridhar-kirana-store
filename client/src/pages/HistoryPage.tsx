@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { historyView, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
+import { historyView, loadedFrom, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
 import { api } from '../lib/api';
 import { BillDialog } from '../components/BillDialog';
 import { PaymentDialog } from '../components/PaymentDialog';
 import { QuotationDialog } from '../components/QuotationDialog';
+import { useRows } from '../components/More';
+import { usePages } from '../lib/usePages';
 import { useKeepFresh, useShop } from '../lib/useShop';
 import { Empty } from '../components/Empty';
 import { HistoryIcon } from '../components/Icons';
@@ -18,15 +20,18 @@ export function HistoryPage() {
   const navigate = useNavigate();
   /** Bills (and money received), or the quotations, which are never sales. */
   const [showing, setShowing] = useState<'bills' | 'quotations'>('bills');
-  const [quotations, setQuotations] = useState<Quotation[] | null>(null);
   const [openQuote, setOpenQuote] = useState<Quotation | null>(null);
   const [quoteTick, setQuoteTick] = useState(0);
-  useEffect(() => {
-    if (showing !== 'quotations') return;
-    let alive = true;
-    api.listQuotations(100).then((q) => { if (alive) setQuotations(q); }).catch(() => { if (alive) setQuotations((x) => x ?? []); });
-    return () => { alive = false; };
-  }, [showing, quoteTick, shop.bills, shop.dataVersion]);
+  const quotes = usePages<Quotation>({
+    ask: (limit, skip) => api.listQuotations(limit, skip), keyOf: (q) => q.no,
+    on: showing === 'quotations', again: [quoteTick, shop.bills, shop.dataVersion],
+  });
+  // Open ones first; a quotation made into a bill (or cancelled) is closed, under its own heading.
+  const quoteList = useMemo(() => {
+    const all = quotes.rows ?? [];
+    return [...all.filter((q) => q.status === 'open'), ...all.filter((q) => q.status !== 'open')];
+  }, [quotes.rows]);
+  const quoteRows = useRows(quoteList, 'quotations', quotes);
   useKeepFresh();
   // "No bills yet" only after a load that worked, never because one failed.
   const view = historyView(shop.loadState, shop.bills.length);
@@ -38,17 +43,25 @@ export function HistoryPage() {
 
   const t = shop.t;
   // Money received with no bill, listed among the bills at the time it was received.
-  const [payments, setPayments] = useState<Payment[]>([]);
-  useEffect(() => {
-    let alive = true;
-    api.listPayments(100).then((p) => { if (alive) setPayments(p); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [shop.bills]);
-  type Row = { at: string; bill?: Bill; pay?: Payment };
-  const rows: Row[] = [
-    ...shop.bills.map((bill) => ({ at: bill.at, bill })),
-    ...payments.map((pay) => ({ at: pay.at, pay })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+  const pays = usePages<Payment>({
+    ask: (limit, skip) => api.listPayments(limit, skip), keyOf: (p) => p.id, again: [shop.bills, shop.dataVersion],
+  });
+  // The shop keeps its newest bills at hand; older ones are read as the list is scrolled (build 118).
+  const bills = usePages<Bill>({
+    first: shop.bills, ask: (limit, skip) => api.listBills(limit, skip), keyOf: (b) => b.no, again: [shop.bills, shop.dataVersion],
+  });
+  const all = useMemo(() => {
+    type Row = { at: string; bill?: Bill; pay?: Payment };
+    const b = bills.rows ?? [];
+    const p = pays.rows ?? [];
+    // Only as far back as both have been read, so neither stands alone below the other's last row.
+    const from = loadedFrom([{ rows: b, more: bills.more }, { rows: p, more: pays.more }]);
+    const list: Row[] = [...b.map((bill) => ({ at: bill.at, bill })), ...p.map((pay) => ({ at: pay.at, pay }))];
+    return list.filter((r) => r.at >= from).sort((x, y) => y.at.localeCompare(x.at));
+  }, [bills.rows, bills.more, pays.rows, pays.more]);
+  const billRows = useRows(all, 'bills', {
+    more: bills.more || pays.more, busy: bills.busy || pays.busy, loadMore: () => { bills.loadMore(); pays.loadMore(); },
+  });
 
   return (
     <div className="page">
@@ -84,14 +97,13 @@ export function HistoryPage() {
       ) : null}
 
       {showing === 'quotations' ? (
-        quotations == null ? (
+        quotes.rows == null ? (
           <p className="muted small">{t('hist.loadingBills')}</p>
-        ) : quotations.length === 0 ? (
+        ) : quotes.rows.length === 0 ? (
           <Empty icon={<HistoryIcon />}>{t('hist.noQuotations')}</Empty>
         ) : (
           <div className="list">
-            {/* Open ones first; a quotation made into a bill (or cancelled) is closed, under its own heading. */}
-            {[...quotations.filter((q) => q.status === 'open'), ...quotations.filter((q) => q.status !== 'open')].map((q, i, all) => (
+            {quoteRows.rows.map((q, i, all) => (
               <div key={q.no} style={q.status !== 'open' ? { opacity: 0.65 } : undefined}>
               {q.status !== 'open' && (i === 0 || all[i - 1]!.status === 'open') ? (
                 <div className="muted small town-head">{t('hist.closedQuotes')}</div>
@@ -113,6 +125,7 @@ export function HistoryPage() {
               </button>
               </div>
             ))}
+            {quoteRows.foot}
           </div>
         )
       ) : view.body === 'empty' ? (
@@ -121,7 +134,7 @@ export function HistoryPage() {
         <p className="muted small">{t('hist.loadingBills')}</p>
       ) : view.body === 'none' ? null : (
         <div className="list">
-          {rows.map(({ bill, pay }) => pay ? (
+          {billRows.rows.map(({ bill, pay }) => pay ? (
             <button key={pay.id} type="button" className="list-row" onClick={() => setOpenPay(pay)}>
               <span className="grow">
                 <span style={{ display: 'block', fontWeight: 700 }}>{(pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')) + (pay.customerName ? ' · ' + pay.customerName : '')}</span>
@@ -145,6 +158,7 @@ export function HistoryPage() {
               <span style={{ fontWeight: 700 }}>{bill.cancelled ? '—' : money(bill.total)}</span>
             </button>
           ) : null)}
+          {billRows.foot}
         </div>
       )}
 

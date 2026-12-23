@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import {
-  LOAD_TIMEOUT_MS, SAVE_TIMEOUT_MS, movedAddress, normaliseServerUrl, pinDigest, type Bill, type BillLine, type Customer, type Item, type Payment,
+  LOAD_TIMEOUT_MS, PAGE_SIZE, SAVE_TIMEOUT_MS, movedAddress, normaliseServerUrl, pinDigest, type Bill, type BillLine, type Customer, type Item, type Payment,
   type Person, type PersonRole, type Settings, type TodaySummary,
 } from '@shridhar/shared';
 import type { LiveDraft, LiveDraftEntry, Quotation, ScanAnswer, StockItem, StockQuote, StockTicks, draftForStock } from '@shridhar/shared';
@@ -324,7 +324,8 @@ export const api = {
     request<Settings>('/settings', { method: 'PUT', body: JSON.stringify(patch) }),
 
   /** Without the handwriting (`lite`): a written bill says `hasInk`, and getBill has the strokes. */
-  listBills: (limit = 100) => request<Bill[]>('/bills?lite=1&limit=' + limit),
+  listBills: (limit = PAGE_SIZE, skip = 0, customerId?: string) =>
+    request<Bill[]>('/bills?lite=1&limit=' + limit + (skip ? '&skip=' + skip : '') + (customerId ? '&customerId=' + encodeURIComponent(customerId) : '')),
   /** One bill in full, handwriting included -- for showing or reprinting one from a lite list. */
   getBill: (no: number) => request<Bill>('/bills/' + no),
   /**
@@ -350,8 +351,8 @@ export const api = {
   ) =>
     request<Quotation>('/quotations', { method: 'POST', body: JSON.stringify(payload) }, SAVE_TIMEOUT_MS),
   /** Newest first, without handwriting (each written line says hasInk). */
-  listQuotations: (limit = 100, customerId?: string) =>
-    request<Quotation[]>('/quotations?limit=' + limit + (customerId ? '&customerId=' + encodeURIComponent(customerId) : '')),
+  listQuotations: (limit = PAGE_SIZE, skip = 0, customerId?: string) =>
+    request<Quotation[]>('/quotations?limit=' + limit + (skip ? '&skip=' + skip : '') + (customerId ? '&customerId=' + encodeURIComponent(customerId) : '')),
   getQuotation: (no: number) => request<Quotation>('/quotations/' + no),
   /** Changes a saved quotation in place: the same number (build 98). */
   updateQuotation: (no: number, payload: { lines: BillLine[]; customerId?: string; hideNames?: boolean; note?: string }) =>
@@ -432,7 +433,8 @@ export const api = {
     ),
   cancelPayment: (id: string) =>
     request<Payment>('/payments/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }),
-  listPayments: (limit = 100) => request<Payment[]>('/payments?limit=' + limit),
+  listPayments: (limit = PAGE_SIZE, skip = 0, customerId?: string) =>
+    request<Payment[]>('/payments?limit=' + limit + (skip ? '&skip=' + skip : '') + (customerId ? '&customerId=' + encodeURIComponent(customerId) : '')),
   saveCustomer: (input: CustomerInput) =>
     input.id
       ? request<Customer>('/customers/' + encodeURIComponent(input.id), {
@@ -458,6 +460,8 @@ export const api = {
   stockStatus: () => request<{ on: boolean }>('/stock/status'),
   stockItems: (q: string, limit = 8) =>
     request<{ items: StockItem[] }>('/stock/items?q=' + encodeURIComponent(q) + '&limit=' + limit),
+  /** Items by stock's id: the units of lines already on a bill (build 118). */
+  stockUnits: (ids: string[]) => request<{ items: StockItem[] }>('/stock/items?ids=' + encodeURIComponent(ids.join(','))),
   /** A scanned barcode: stock's item in the unit the code is on, else unknown (404), else off. */
   stockBarcode: (code: string): Promise<ScanAnswer<StockItem>> =>
     request<{ item: StockItem }>('/stock/barcode?code=' + encodeURIComponent(code))

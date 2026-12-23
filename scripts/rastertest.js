@@ -316,7 +316,7 @@ const CASES = [
     customer: { id: 'p1', name: 'ರಮೇಶ್', phone: '9886012345' },
     paid: 1000, balance: 370, showBalance: true,
   }), { paper: '58mm', language: 'kn' }],
-  // A quotation: QUOTATION under the shop name, "Quote #", and "Not a bill" above the footer.
+  // A quotation: QUOTATION under the shop name and "Quote #" ("Not a bill" is gone, build 118).
   ['a quotation', bill({ kind: 'quotation', customer: { id: 'p9886012345', name: 'Ramesh', phone: '9886012345' }, paid: 0 }), { paper: '58mm' }],
   ['a quotation with handwriting, in Kannada, on 80mm', bill({
     kind: 'quotation', paid: 0,

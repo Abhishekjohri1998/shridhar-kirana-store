@@ -279,6 +279,26 @@ so an address set by hand afterwards, sslip.io included, is kept. Settings' stoc
   keyboard, Type mode gives it back. Native: needs the APK.
 - **PDF:** items 16 pt, the table 404 pt wide with qty/rate/price nearer the name.
 
+**Build 118** (the shop's list of 23 Dec):
+- **"Not a bill" is off the quotation** (receipt and PDF); QUOTATION and "Quote #" stay.
+- **The Paid now box is gone** from Bill details, both apps. Paying is done in the payment rows of the
+  item list (Paid, Remaining, ✏️), which scroll into view when the tablet's details open. The balance
+  lines print by themselves whenever the customer owes or is left owing; `printBalanceTouched` is gone.
+- **Group by off restores the order:** `Draft.order` holds the line ids as written while grouped.
+  `groupDraft`/`ungroupDraft` (`shared/src/drafts.ts`); `setGroupOn` moves every open bill at once.
+- **Unit colours follow stock:** `useStockSuggest.ts` keeps units per stock item (`book`), not per
+  line, and asks for unknown ones with `GET /stock/items?ids=` (stock's `/billing-link/items?ids=`). A
+  line used to keep the units it was picked with, and had none after a restart. A selected chip gets a
+  thick edge, never another colour. NOS is cream: it is not a stock unit.
+- **Pages:** `/bills`, `/payments`, `/quotations` take `?skip=`; `PAGE_SIZE` 50 (`shared/src/pages.ts`).
+  `usePages`/`useTimeline` in `lib/usePages.ts` (two identical copies, as `useStockSuggest.ts`: a test
+  compares them) and `components/More.tsx`. Bills and payments shown as one list stop at `loadedFrom`,
+  or the longer list would stand alone below the other's end. Tablet History and Customers are FlatLists.
+- **`GET /customers/:id` sends no handwriting** (963 KB -> 80 KB for 100 written bills);
+  `BillDialog` fetches the one bill it opens.
+- **Every open tab is told to stock,** the ones not showing once a minute (`parkedToTell`): stock's
+  worker screen lists open bills only, and a bill waiting in a tab used to drop off it.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

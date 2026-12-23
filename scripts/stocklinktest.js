@@ -90,6 +90,12 @@ function startFakeStock(port) {
     }
     const p = url.pathname;
     if (req.method === 'GET' && p === '/api/billing-link/items') {
+      const ids = url.searchParams.get('ids');
+      if (ids != null) {
+        fake.ids = ids;
+        send(200, { items: [PARLE, HG].filter((x) => ids.split(',').includes(x.id)) });
+        return;
+      }
       const q = (url.searchParams.get('q') || '').toLowerCase();
       // A stock server that has stopped answering: billing must give up, not wait with it.
       if (q === 'slow') {
@@ -318,6 +324,10 @@ async function main() {
     }
     eq('an empty search does not bother stock', JSON.stringify((await on.call('/stock/items?q=')).body.items), '[]');
     eq('nor does nothing matching', JSON.stringify((await on.call('/stock/items?q=zzz')).body.items), '[]');
+    // The units of lines already on a bill, by stock's ids (build 118).
+    eq('items by id', (await on.call('/stock/items?ids=' + PARLE.id + ',gone,' + HG.id)).body.items.map((x) => x.id).join(), PARLE.id + ',' + HG.id);
+    eq('stock is asked once for all of them', fake.ids, PARLE.id + ',gone,' + HG.id);
+    eq('off: none, quietly', JSON.stringify((await off.call('/stock/items?ids=' + PARLE.id)).body.items), '[]');
 
     const two = await on.call('/stock/quote?item=it_parle&unit=pack&qty=2');
     eq('two packs quote at the pack price', two.body.rate, 110);

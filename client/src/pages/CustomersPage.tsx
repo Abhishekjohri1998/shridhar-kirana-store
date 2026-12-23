@@ -25,14 +25,16 @@ import {
   type Payment,
   whatsappNumber, customerTotal, customerTotals,
   paymentAsText, pickLang, type PaymentSlip,
-  balanceAsOf, balanceStep, customerTimeline, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
   daysAgo,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import { BillDialog } from '../components/BillDialog';
 import { Dialog } from '../components/Dialog';
 import { ScriptField } from '../components/ScriptField';
+import { MoreRow, useRows } from '../components/More';
 import { api } from '../lib/api';
+import { useTimeline, type OpenCustomer } from '../lib/usePages';
 import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
 import { Empty } from '../components/Empty';
@@ -55,7 +57,9 @@ export function CustomersPage() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<{ customer: Customer; bills: Bill[]; payments?: Payment[] } | null>(null);
+  const [open, setOpen] = useState<OpenCustomer | null>(null);
+  /** Their bills and payments, a few rows at a time (build 118). */
+  const timeline = useTimeline(open, setOpen);
   /**
    * Money received, or (build 105) "Update balance": `amount` is then what they owe in all on that
    * day, and the difference is recorded.
@@ -229,8 +233,8 @@ export function CustomersPage() {
     window.open('https://wa.me/' + whatsappNumber(open.customer) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
   };
 
+  /** The list on screen stays while it reloads: "Loading" is for the first time only (build 118). */
   const load = async () => {
-    setLoading(true);
     try {
       setCustomers(await api.listCustomers());
       await shop.refreshInactive();
@@ -273,6 +277,7 @@ export function CustomersPage() {
     // "who exists" cannot get a different answer depending on which box you typed in.
     return shown.filter((c) => customerMatches(c, query));
   }, [query, customers, view, shop.lang]);
+  const page = useRows(results, query + '|' + JSON.stringify(view));
   const counts = useMemo(() => customerShowCounts(customers, view.days), [customers, view.days]);
 
   // The figures above the list are the list's own: the filter and the search narrow them too.
@@ -510,7 +515,7 @@ export function CustomersPage() {
         </Empty>
       ) : (
         <div className="list">
-          {results.map((c, i) => {
+          {page.rows.map((c, i) => {
             const quiet = daysSince(c.lastVisit);
             const who = customerName(c, shop.lang) || c.phone || t('cs.unnamed');
             const wa = whatsappNumber(c);
@@ -589,6 +594,7 @@ export function CustomersPage() {
               </div>
             );
           })}
+          {page.foot}
         </div>
       )}
 
@@ -846,7 +852,7 @@ export function CustomersPage() {
             <p className="muted small">{t('cs.noBills')}</p>
           ) : (
             <div className="list">
-              {customerTimeline(open.bills, open.payments ?? []).map((e) => {
+              {timeline.entries.map((e) => {
                 if (e.kind === 'payment') {
                   const p = e.payment;
                   return (
@@ -870,8 +876,7 @@ export function CustomersPage() {
                 }
                 const b = e.bill;
                 return (
-                /* Tappable now: the bill is already here in full, so looking at what was printed
-                   -- or cancelling it -- needs no trip to the server. */
+                /* Tappable: what was printed, and cancelling it. */
                 <button key={'b' + b.no} className="list-row" onClick={() => setBill(b)}>
                   <span className="grow">
                     <span style={{ display: 'block' }}>{t('hist.billNo', { no: b.no })}</span>
@@ -891,6 +896,7 @@ export function CustomersPage() {
                 </button>
                 );
               })}
+              <MoreRow left={timeline.left} busy={timeline.busy} onMore={timeline.next} at={timeline.entries.length + '/' + open.bills.length} />
             </div>
           )}
         </Dialog>

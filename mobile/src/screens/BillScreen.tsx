@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import {
   FALLBACK_UNIT, unitText, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
@@ -853,16 +853,15 @@ export function BillScreen() {
   const grandTotal = round2(shop.cartTotal + carried - advance);
 
   useEffect(() => {
-    if (shop.printBalanceTouched) return;
     /*
-     * On when there is anything to say about a balance at all -- what they walked in owing, or
+     * Always by itself (build 118: the box with its switch is gone, at the shop's asking). On when there is anything to say about a balance at all -- what they walked in owing, or
      * what they leave owing. It used to look only at what was left, so paying an old debt off in
      * full switched the balance lines back off: the slip lost the line explaining the larger
      * total and printed TOTAL 150 against Paid 600. The bill that settles an account is exactly
      * the one the customer most needs the arithmetic on.
      */
     const anyBalance = walkIn !== 0 || balanceAfter !== 0;
-    shop.setPrintBalance(shop.customer != null && anyBalance, false);
+    shop.setPrintBalance(shop.customer != null && anyBalance);
   }, [shop, balanceAfter]);
 
   /** Lines that carry something. The trailing blank is scaffolding, not a purchase. */
@@ -878,6 +877,20 @@ export function BillScreen() {
   const padOffset = useCallback(() => offset.current, []);
   const padMax = useCallback(() => Math.max(0, contentH.current - viewport), [viewport]);
   const hasSomething = written.length > 0;
+  /*
+   * Bill details open: the payment rows (Paid, Remaining) come into view above them, since paying is
+   * done there now and nowhere else (build 118). Again when the room left for the list changes.
+   */
+  const sumAt = useRef({ y: 0, h: 0 });
+  const paysHere = view === 'details' && hasSomething && shop.customer != null && !shop.quotationMode;
+  useEffect(() => {
+    if (!paysHere) return undefined;
+    const timer = setTimeout(() => {
+      const { y, h } = sumAt.current;
+      if (h > 0) sheet.current?.scrollTo({ y: Math.max(0, y + h - viewport), animated: true });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [paysHere, viewport, shop.activeDraftId]);
   /*
    * Build 110: the printer is connected quietly while the bill is written -- at its first line, and
    * when its details (Print) open -- so Print seldom waits on a connection. A failed try says nothing.
@@ -1256,9 +1269,10 @@ export function BillScreen() {
         >
           <Text style={[styles.tabNewText, calcOn && styles.modeOptTextOn]}>{'🧮 ' + t('calc.bill')}</Text>
         </Pressable>
-        {/* Lines kept beside others of their category as items are picked (build 114); off here (build 115). */}
+        {/* On: the lines sorted by category, and kept so as items are picked. Off: back in the order they
+            were written (build 118). */}
         <Pressable
-          onPress={() => { const on = !shop.groupOn; shop.setGroupOn(on); if (on) shop.groupNow(); }}
+          onPress={() => shop.setGroupOn(!shop.groupOn)}
           style={[styles.tabNew, shop.groupOn && styles.modeOptOn]}
           accessibilityRole="switch"
           accessibilityState={{ checked: shop.groupOn }}
@@ -1674,20 +1688,20 @@ export function BillScreen() {
                                 setUnitMenu(null);
                               }}
                             >
-                              <Text style={[styles.stockChipText, toneText(stock.unitsFor(line), u.code), at === unitHi && styles.stockChipTextOn]}>{label + ' ₹' + money(u.price)}</Text>
+                              <Text style={[styles.stockChipText, toneText(stock.unitsFor(line), u.code)]}>{label + ' ₹' + money(u.price)}</Text>
                             </Pressable>
                           );
                         })}
                         {/* Always there: a count of anything, for an item stock does not know. */}
                         <Pressable
-                          style={[styles.stockChip, unitHi === stock.unitsFor(line).length && styles.stockChipOn]}
+                          style={[styles.stockChip, toneStyle([], FALLBACK_UNIT), unitHi === stock.unitsFor(line).length && styles.stockChipOn]}
                           accessibilityState={{ selected: (line.unit || FALLBACK_UNIT) === FALLBACK_UNIT }}
                           onPress={() => {
                             stock.chooseNos(index, line);
                             setUnitMenu(null);
                           }}
                         >
-                          <Text style={[styles.stockChipText, unitHi === stock.unitsFor(line).length && styles.stockChipTextOn]}>{FALLBACK_UNIT}</Text>
+                          <Text style={[styles.stockChipText, toneText([], FALLBACK_UNIT)]}>{FALLBACK_UNIT}</Text>
                         </Pressable>
                       </View>
                     ) : null}
@@ -1868,7 +1882,10 @@ export function BillScreen() {
              * they are; Paid and Remaining change each other after ✏️. After the blank line, so
              * the line being written never moves under the pen.
              */
-            <View style={styles.sumBlock}>
+            <View
+              style={styles.sumBlock}
+              onLayout={(e) => { sumAt.current = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height }; }}
+            >
               <SumLine label={t('sum.today')}>
                 <Text style={styles.sumValue}>{money(shop.cartTotal)}</Text>
               </SumLine>
@@ -1999,51 +2016,7 @@ export function BillScreen() {
         {shop.fromQuotation != null && !shop.quotationMode ? (
           <Text style={styles.payLabel}>{t('bill.fromQuotation', { no: shop.fromQuotation })}</Text>
         ) : null}
-        {/* Not on a quotation: nothing is paid on one. */}
-        {shop.customer && !shop.quotationMode ? (
-          <View style={styles.payBox}>
-            <View style={styles.payRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.payLabel}>{t('bill.paidNow')}</Text>
-                <TextInput
-                  style={styles.payInput}
-                  keyboardType="decimal-pad"
-                  value={paid}
-                  placeholder={t('bill.paidNone')}
-                  placeholderTextColor={C.faint}
-                  onChangeText={shop.setPaidInput}
-                />
-              </View>
-              {/* The settling figure, one tap away. Blank still means today's shopping only,
-                  so clearing a debt has to be a thing the shopkeeper does on purpose. */}
-              {/* Today's bill paid, when there is an old balance besides (blank is nothing paid). */}
-              {toPay > 0 && round2(toPay) !== round2(grandTotal) ? (
-                <Pressable style={styles.payAll} onPress={() => shop.setPaidInput(String(toPay))}>
-                  <Text style={styles.payAllText}>{t('bill.payToday', { amount: money(toPay) })}</Text>
-                </Pressable>
-              ) : null}
-              {grandTotal > 0 ? (
-                <Pressable style={styles.payAll} onPress={() => shop.setPaidInput(String(grandTotal))}>
-                  <Text style={styles.payAllText}>{t('bill.payAll', { amount: money(grandTotal) })}</Text>
-                </Pressable>
-              ) : null}
-              <View style={styles.balanceBox}>
-                <Text style={styles.payLabel}>{t('bill.balanceAfter')}</Text>
-                <Text style={styles.balanceValue}>{paidValid ? money(balanceAfter) : '—'}</Text>
-              </View>
-            </View>
-            <View style={styles.switchRow}>
-              <Switch
-                value={showBalance}
-                onValueChange={(v) => shop.setPrintBalance(v)}
-                trackColor={{ true: C.accent, false: C.line }}
-              />
-              <Text style={styles.switchLabel}>{t('bill.printBalance')}</Text>
-            </View>
-          </View>
-        ) : null}
-
-        {/* The bill's own note. Outside the pay box on purpose: a walk-in cash sale is exactly
+        {/* The bill's own note, for a walk-in too: a cash sale is exactly
             the one that needs "to be collected Friday" written on it. */}
         <View style={styles.noteBox}>
           <Text style={styles.payLabel}>{t('bill.note')}</Text>
@@ -2495,9 +2468,8 @@ const styles = StyleSheet.create({
     borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 7,
   },
   stockChipText: { fontSize: 13, fontWeight: '700', color: C.accentDeep },
-  /** The chip Left and Right are on (build 67). */
-  stockChipOn: { backgroundColor: C.accent, borderColor: C.accent },
-  stockChipTextOn: { color: C.accentInk },
+  /** The chip Left and Right are on (build 67): a thick edge, so it keeps its unit's own colour (build 118). */
+  stockChipOn: { borderColor: C.ink, borderWidth: 3, paddingHorizontal: 10, paddingVertical: 5 },
   stockUnitMenu: { padding: 8 },
   stockWarn: { ...TYPE.hint, color: C.gold, marginTop: 2 },
   costNote: { ...TYPE.hint, color: C.soft, marginTop: 2 },
@@ -2517,18 +2489,12 @@ const styles = StyleSheet.create({
   footTitle: { ...TYPE.label, letterSpacing: 1.1 },
   clear: { color: C.danger, fontWeight: '700' },
 
-  payBox: { backgroundColor: C.well, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12, marginBottom: 8 },
-  payRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   payLabel: { ...TYPE.label, marginBottom: 4 },
   payInput: {
     backgroundColor: C.card, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm,
     paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: C.ink, minHeight: 46,
   },
-  balanceBox: { minWidth: 92, alignItems: 'flex-end' },
-  balanceValue: { fontSize: 18, fontWeight: '700', color: C.ink },
   noteBox: { marginBottom: 8 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
-  switchLabel: { flex: 1, fontSize: 13, color: C.ink, lineHeight: 18 },
 
   carriedRow: {
     flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',
@@ -2536,12 +2502,6 @@ const styles = StyleSheet.create({
   },
   carriedLabel: { fontSize: 13, color: C.soft },
   carriedValue: { fontSize: 15, fontWeight: '700', color: C.ink700 },
-  payAll: {
-    alignSelf: 'flex-end', marginBottom: 2,
-    borderWidth: 1, borderColor: C.accentEdge, backgroundColor: C.accentWash,
-    borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 9,
-  },
-  payAllText: { fontSize: 13, fontWeight: '700', color: C.accentDeep },
   totalRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline',
     paddingTop: 10, paddingBottom: 10, borderTopWidth: 2, borderColor: C.ink,

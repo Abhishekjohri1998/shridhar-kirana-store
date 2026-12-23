@@ -310,6 +310,45 @@ async function uncoveredCollections(): Promise<string[]> {
   return names.filter((n) => !n.startsWith('system.') && !n.endsWith('__restore') && !known.includes(n));
 }
 
+/** A list of bills or quotations without their handwriting, taken off in the database (the shape of liteBill). */
+const hadInk = {
+  $or: [
+    { $gt: [{ $size: { $ifNull: ['$$l.ink.strokes', []] } }, 0] },
+    { $gt: [{ $size: { $ifNull: ['$$l.moreInk', []] } }, 0] },
+  ],
+};
+const WITHOUT_INK = [
+  {
+    $addFields: {
+      lines: {
+        $map: {
+          input: '$lines',
+          as: 'l',
+          in: {
+            $mergeObjects: [
+              {
+                $arrayToObject: {
+                  $filter: {
+                    input: { $objectToArray: '$$l' },
+                    as: 'f',
+                    cond: { $not: [{ $in: ['$$f.k', ['ink', 'moreInk']] }] },
+                  },
+                },
+              },
+              { $cond: [hadInk, { hasInk: true }, {}] },
+            ],
+          },
+        },
+      },
+    },
+  },
+  {
+    $addFields: {
+      hasInk: { $anyElementTrue: [{ $map: { input: '$lines', as: 'l', in: { $eq: ['$$l.hasInk', true] } } }] },
+    },
+  },
+];
+
 export async function createMongoRepo(uri: string): Promise<Repo> {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
 
@@ -373,6 +412,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
 
     async listBills(limit, customerId, options = {}) {
       const { since, lite, editedAfter } = options;
+      // A page further back; a reader catching up (`since`) pages by number instead.
+      const skip = since != null ? 0 : options.skip ?? 0;
       const filter: Record<string, unknown> = customerId ? { 'customer.id': customerId } : {};
       if (since != null) filter.no = { $gt: since };
       if (editedAfter) filter.editedAt = { $gt: editedAfter };
@@ -380,7 +421,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       // first like every list -- so a reader paging forward never skips one.
       const order = since != null ? 1 : -1;
       if (!lite) {
-        const docs = await Bills.find(filter).sort({ no: order }).limit(limit).lean();
+        const docs = await Bills.find(filter).sort({ no: order }).skip(skip).limit(limit).lean();
         const bills = docs.map((d) => strip(d as unknown as Bill));
         return since != null ? bills.reverse() : bills;
       }
@@ -390,46 +431,13 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
        * Each line loses `ink` and `moreInk` and gains `hasInk` when it had any; the bill gains
        * `hasInk` when any line did. The same shape liteBill gives the file store.
        */
-      const hadInk = {
-        $or: [
-          { $gt: [{ $size: { $ifNull: ['$$l.ink.strokes', []] } }, 0] },
-          { $gt: [{ $size: { $ifNull: ['$$l.moreInk', []] } }, 0] },
-        ],
-      };
       const docs = await Bills.aggregate([
         { $match: filter },
         { $sort: { no: order } },
+        { $skip: skip },
         { $limit: limit },
         { $sort: { no: -1 } },
-        {
-          $addFields: {
-            lines: {
-              $map: {
-                input: '$lines',
-                as: 'l',
-                in: {
-                  $mergeObjects: [
-                    {
-                      $arrayToObject: {
-                        $filter: {
-                          input: { $objectToArray: '$$l' },
-                          as: 'f',
-                          cond: { $not: [{ $in: ['$$f.k', ['ink', 'moreInk']] }] },
-                        },
-                      },
-                    },
-                    { $cond: [hadInk, { hasInk: true }, {}] },
-                  ],
-                },
-              },
-            },
-          },
-        },
-        {
-          $addFields: {
-            hasInk: { $anyElementTrue: [{ $map: { input: '$lines', as: 'l', in: { $eq: ['$$l.hasInk', true] } } }] },
-          },
-        },
+        ...WITHOUT_INK,
         { $project: { _id: 0, __v: 0 } },
       ]);
       return docs as Bill[];
@@ -760,8 +768,14 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       await Counters.updateOne({ key: 'quotationNo' }, { $set: { value: 0 } }, { upsert: true });
     },
 
-    async listQuotations(limit, customerId) {
-      const docs = await Quotations.find(customerId ? { 'customer.id': customerId } : {}).sort({ no: -1 }).limit(limit).lean();
+    async listQuotations(limit, customerId, { skip = 0, lite } = {}) {
+      const filter = customerId ? { 'customer.id': customerId } : {};
+      if (lite) {
+        return (await Quotations.aggregate([
+          { $match: filter }, { $sort: { no: -1 } }, { $skip: skip }, { $limit: limit }, ...WITHOUT_INK, { $project: { _id: 0, __v: 0 } },
+        ])) as Quotation[];
+      }
+      const docs = await Quotations.find(filter).sort({ no: -1 }).skip(skip).limit(limit).lean();
       return docs.map((d) => strip(d as unknown as Quotation));
     },
 
@@ -1028,8 +1042,9 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return payment;
     },
 
-    async listPayments(limit, customerId) {
-      const docs = await Payments.find(customerId ? { customerId } : {}).sort({ at: -1 }).limit(limit).lean();
+    async listPayments(limit, customerId, { skip = 0 } = {}) {
+      // By _id too, so two taken in the same minute keep one order from page to page.
+      const docs = await Payments.find(customerId ? { customerId } : {}).sort({ at: -1, _id: -1 }).skip(skip).limit(limit).lean();
       return docs.map((d) => strip(d as unknown as Payment));
     },
 
