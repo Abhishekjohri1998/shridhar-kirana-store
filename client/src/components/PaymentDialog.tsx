@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  backTo, balanceAsOf, customerName, money, paymentAsText, pickLang, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
+  backTo, balanceAsOf, customerName, money, paymentAsText, shopNameOnPaper, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
 } from '@shridhar/shared';
 import { Dialog } from './Dialog';
 import { api } from '../lib/api';
@@ -74,7 +74,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment; onClose:
               </button>
               <button className="btn plain" onClick={() => {
                 if (!who) return;
-                const text = paymentAsText(slip, pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang), shop.receiptLabels);
+                const text = paymentAsText(slip, shopNameOnPaper(shop.settings), shop.receiptLabels);
                 window.open('https://wa.me/' + whatsappNumber(who.customer) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
               }}>
                 {t('wa.send')}

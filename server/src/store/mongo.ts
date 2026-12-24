@@ -222,7 +222,9 @@ paymentSchema.index({ customerId: 1, at: -1 });
 const settingsSchema = new Schema<SettingsDoc>(
   {
     key: { type: String, required: true, unique: true, default: 'shop' },
-    shopName: { type: String, required: true },
+    // Not required: '' is a shop that wants no name on its bills (build 120), and fails `required`.
+    shopName: { type: String, required: false },
+    shopNameWas: { type: String, required: false },
     footer: { type: String, required: true },
     paper: { type: String, required: true, default: DEFAULT_SETTINGS.paper },
     language: { type: String, required: true, default: DEFAULT_SETTINGS.language },

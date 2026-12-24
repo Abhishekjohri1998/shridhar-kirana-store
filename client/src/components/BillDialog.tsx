@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { billAsText, stamp, historyViewSettings, receiptStyleOf, buildReceipt, hiddenLinesText, pickLang, whatsappNumber, type Bill } from '@shridhar/shared';
+import { billAsText, stamp, historyViewSettings, receiptStyleOf, buildReceipt, hiddenLinesText, shopNameOnPaper, whatsappNumber, type Bill } from '@shridhar/shared';
 import { api as billingApi } from '../lib/api';
 import { Dialog } from './Dialog';
 import { ReceiptView } from './ReceiptView';
@@ -91,7 +91,7 @@ export function BillDialog({
         number = whatsappNumber((await billingApi.getCustomer(bill.customer.id)).customer) || number;
       } catch { /* the bill's own copy of the phone will do */ }
     }
-    const text = billAsText({ ...bill, showRate: shop.settings.showRate, receiptStyle: receiptStyleOf(shop.settings) }, pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang), shop.receiptLabels);
+    const text = billAsText({ ...bill, showRate: shop.settings.showRate, receiptStyle: receiptStyleOf(shop.settings) }, shopNameOnPaper(shop.settings), shop.receiptLabels);
     window.open('https://wa.me/' + number + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
   };
 

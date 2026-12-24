@@ -49,7 +49,7 @@ export function buildBackup(book: BookSnapshot, at = new Date()): BackupFile {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     at: at.toISOString(),
-    shop: { name: str(s.shopName), nameKn: str(s.shopNameKn), gstin: str(s.gstin) },
+    shop: { name: shopNamed(s), nameKn: str(s.shopNameKn), gstin: str(s.gstin) },
     settings: book.settings,
     // The balance is derived, and dropped again on the way back in; it is here for a person
     // opening the file to read what each customer owed.
@@ -121,7 +121,8 @@ const fileShape = z.object({
   format: z.string().optional(),
   version: z.number().int().positive().optional(),
   at: z.string().optional(),
-  settings: z.object({ shopName: z.string().min(1) }).passthrough(),
+  // May be empty (build 120): see shopNamed.
+  settings: z.object({ shopName: z.string() }).passthrough(),
   customers: z.array(customerRow).max(MAX_ROWS),
   bills: z.array(billRow).max(MAX_ROWS),
   payments: z.array(paymentRow).max(MAX_ROWS).default([]),
@@ -246,6 +247,11 @@ function gstOf(v: unknown): string {
   return str(v).replace(/\s+/g, '').toUpperCase();
 }
 
+/** The name a shop goes by: its own, or the one it had before the box was emptied (build 120). */
+export function shopNamed(s: Record<string, unknown>): string {
+  return str(s.shopName).trim() || str(s.shopNameWas).trim();
+}
+
 /**
  * Whether a backup belongs to this shop. A GST number on both sides decides it; otherwise the
  * shop name, in English or in Kannada. There is no shop id older than these, and they are what
@@ -255,7 +261,7 @@ export function sameShop(current: Record<string, unknown>, backup: Record<string
   const a = gstOf(current.gstin);
   const b = gstOf(backup.gstin);
   if (a && b) return a === b;
-  if (norm(current.shopName) && norm(current.shopName) === norm(backup.shopName)) return true;
+  if (shopNamed(current) && norm(shopNamed(current)) === norm(shopNamed(backup))) return true;
   return norm(current.shopNameKn) !== '' && norm(current.shopNameKn) === norm(backup.shopNameKn);
 }
 

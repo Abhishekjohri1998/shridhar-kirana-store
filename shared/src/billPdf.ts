@@ -1,5 +1,5 @@
 import { namelessLines, printedLines } from './link';
-import { receiptLangOf, type Bill, type BillLine, type Ink, type Settings } from './types';
+import { paperText, receiptLangOf, shopNameOnPaper, type Bill, type BillLine, type Ink, type Settings } from './types';
 import { lineAmount, lineAmountText, money, qtyText, rateText, round2 } from './money';
 import { inkBounds, inkRowFit, inkSlipScale } from './ink';
 import { EN_RECEIPT_LABELS, type ReceiptLabels } from './receiptLabels';
@@ -163,7 +163,7 @@ function tableRows(bill: Bill, lang: 'en' | 'kn', labels: ReceiptLabels): TableR
 export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabels = EN_RECEIPT_LABELS): PdfPage[] {
   const lang = receiptLangOf(settings);
   const quotation = bill.kind === 'quotation';
-  const shopName = pickLang(settings.shopName, settings.shopNameKn, lang);
+  const shopName = shopNameOnPaper(settings);
   const billNo = (quotation ? labels.quote : labels.bill) + bill.no;
   const rows = tableRows(bill, lang, labels);
 
@@ -199,15 +199,17 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     ops = [];
     y = M;
     // A short heading on every page after the first, so a loose page still says whose it is.
-    text(M, y + 10, shopName + '  ·  ' + billNo, 10, { bold: true, maxW: 360 });
+    text(M, y + 10, [shopName, billNo].filter(Boolean).join('  ·  '), 10, { bold: true, maxW: 360 });
     text(RIGHT, y + 10, stamp(bill.at), 10, { align: 'right', color: GREY });
     y += 20;
     if (withTable) tableHead();
   };
 
   // ---------------------------------------------------------------- first page heading
-  text(PDF_PAGE_W / 2, y + 20, shopName, 20, { bold: true, align: 'center', maxW: RIGHT - M });
-  y += 28;
+  if (shopName) {
+    text(PDF_PAGE_W / 2, y + 20, shopName, 20, { bold: true, align: 'center', maxW: RIGHT - M });
+    y += 28;
+  }
   for (const line of shopAddressLines(settings, lang).flatMap((l) => pdfWrap(l, 10, RIGHT - M - 40, 2))) {
     text(PDF_PAGE_W / 2, y + 10, line, 10, { align: 'center', color: GREY });
     y += 14;
@@ -225,9 +227,12 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     text(PDF_PAGE_W / 2, y + 15, labels.quoteTitle, 15, { bold: true, align: 'center' });
     y += 22;
   }
-  y += 4;
-  rule(y, '#999999', 0.8);
-  y += 8;
+  // The line under the shop's heading, when there is a heading.
+  if (y > M) {
+    y += 4;
+    rule(y, '#999999', 0.8);
+    y += 8;
+  }
   text(M, y + 12, billNo, 12, { bold: true });
   text(RIGHT, y + 12, stamp(bill.at), 11, { align: 'right' });
   y += 19;
@@ -313,7 +318,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
     y += 8;
     noteLines.forEach((line) => { text(M, y + 10, line, 10); y += 13; });
   }
-  const footer = pickLang(settings.footer, settings.footerKn, lang);
+  const footer = paperText(settings.footer, settings.footerKn, lang);
   if (footer) {
     y += 14;
     text(PDF_PAGE_W / 2, y + 10, footer, 10, { align: 'center', color: GREY, maxW: RIGHT - M });

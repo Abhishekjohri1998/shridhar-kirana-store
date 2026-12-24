@@ -263,7 +263,7 @@ function Shell() {
   const stockMounted = stockOpened || shop.person?.role === 'admin' || shop.stockToken != null;
 
   const index = TABS.findIndex((t) => t.key === tab);
-  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang);
+  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang) || shop.t('app.brand');
 
   const go = (next: TabKey) => {
     // The marker moves on its own when `tab` changes (the effect above).

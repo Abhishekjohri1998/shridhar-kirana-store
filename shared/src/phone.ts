@@ -64,7 +64,8 @@ export function paymentAsText(
   labels: { payTitle: string; received: string; balance: string; oldBalance: string; advance: string; note: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
-  const out = [shopName, labels.payTitle + ' · ' + new Date(slip.at).toLocaleString('en-IN'), ''];
+  // No shop name to show (its box is empty): the message starts with the slip itself.
+  const out = [...(shopName ? [shopName] : []), labels.payTitle + ' · ' + new Date(slip.at).toLocaleString('en-IN'), ''];
   const name = slip.customer ? (slip.customer.name || slip.customer.nameKn || '').trim() : '';
   if (name) out.push(name);
   const known = slip.balance != null && Number.isFinite(slip.balance);
@@ -101,7 +102,7 @@ export function billAsText(
   labels: { bill: string; total: string; paid: string; balance: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
-  const out = [shopName, labels.bill + bill.no + ' · ' + new Date(bill.at).toLocaleString('en-IN'), ''];
+  const out = [...(shopName ? [shopName] : []), labels.bill + bill.no + ' · ' + new Date(bill.at).toLocaleString('en-IN'), ''];
   const layout = receiptLayout(bill, bill);
   if (layout === 'compact') {
     const plain = (n: number) => String(Math.round(n * 100) / 100);

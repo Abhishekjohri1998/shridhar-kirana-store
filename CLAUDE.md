@@ -311,6 +311,15 @@ Write mode.
 - **Compile the Kotlin alone** with build-apk.sh's exports (JAVA_HOME, ANDROID_SDK_ROOT,
   `EXPO_NO_METRO_WORKSPACE_ROOT=1`) and `./gradlew :app:compileReleaseKotlin --no-daemon`, about 3 min.
 
+**Build 120** (24 Dec: the shop name taken off in Settings still printed):
+- **The paper prints the boxes of its own language only** (`paperText`, `shopNameOnPaper` in `types.ts`):
+  name, address, footer. An empty box prints nothing and leaves no blank row. Before, a Kannada bill with
+  the Kannada name emptied fell back to the English one. Slip, PDF, payment slip and WhatsApp text alike;
+  use these, never `pickLang`, for the shop's own words on paper. Customer and item names still fall back.
+- **The main shop name may be empty** too. The app's screens then show `app.brand`; the server keeps
+  the old one in `shopNameWas`, by which a backup is still known as this shop's (`shopNamed`).
+- Settings says which boxes print now (`set.slipNoteEn`/`set.slipNoteKn`).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

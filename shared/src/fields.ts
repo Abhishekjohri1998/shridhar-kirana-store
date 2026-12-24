@@ -100,10 +100,9 @@ export function parseQuietDays(raw: string): Parsed {
 
 export type TextCheck = { ok: true; value: string } | { ok: false; error: string };
 
-/** The shop name prints at the top of every slip, so it cannot be blank. */
+/** The shop name may be empty (build 120): nothing is printed for it then. */
 export function checkShopName(raw: string): TextCheck {
   const value = raw.trim();
-  if (!value) return { ok: false, error: 'The shop name cannot be empty — it prints on every slip.' };
   if (value.length > 80) return { ok: false, error: 'The shop name is too long for the paper (80 characters).' };
   return { ok: true, value };
 }

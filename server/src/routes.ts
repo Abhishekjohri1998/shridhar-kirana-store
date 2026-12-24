@@ -4,7 +4,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, type LiveDraft, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
 import { issueToken, phoneOf, pinMatches, requireAdmin, requireAuth, roleOf, secretMatches } from './auth';
-import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, writeSafetyBackup } from './backup';
+import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, shopNamed, writeSafetyBackup } from './backup';
 import { env } from './env';
 import { HttpError, handler } from './http';
 import { checkSignInBrake, noteSignInFailure } from './rateLimit';
@@ -91,7 +91,8 @@ const draftBody = z.object({
 });
 
 const settingsBody = z.object({
-  shopName: z.string().trim().min(1).max(80).optional(),
+  // Empty (build 120): no shop name on the paper.
+  shopName: z.string().trim().max(80).optional(),
   footer: z.string().trim().max(120).optional(),
   paper: z.enum(['58mm', '80mm']).optional(),
   printSpeed: z.enum(['fast', 'normal', 'safe']).optional(),
@@ -329,8 +330,13 @@ api.put('/settings', handler(async (req, res) => {
   if (patch.gstin != null) patch.gstin = checkGstin(patch.gstin).value;
   // A speed picked now is the shop's choice: marked, so the one-time Safe -> Fast move
   // (migrateSettings) never overrides it.
-  const marked: typeof patch & { printSpeedV?: number } = patch;
+  const marked: typeof patch & { printSpeedV?: number; shopNameWas?: string } = patch;
   if (patch.printSpeed != null) marked.printSpeedV = 2;
+  // The name being emptied is kept aside: with no GST number it is how a backup is known as this shop's.
+  if (patch.shopName === '') {
+    const had = (await getRepo().getSettings()).shopName;
+    if (had) marked.shopNameWas = had;
+  }
   if (patch.hiddenReceipt != null) {
     if (patch.receiptStyle == null) patch.receiptStyle = patch.hiddenReceipt === 'compact' ? 'compact' : 'normal';
     delete patch.hiddenReceipt;
@@ -853,8 +859,8 @@ api.post('/restore', requireAdmin, express.json({ limit: RESTORE_BODY_LIMIT }), 
     billing = readBackup(halves.billing);
     current = await repo.snapshot();
     if (!sameShop(current.settings, billing.book.settings)) {
-      throw new HttpError(409, 'This backup is from "' + String(billing.book.settings.shopName)
-        + '", not "' + String(current.settings.shopName ?? '') + '". Nothing was restored.');
+      throw new HttpError(409, 'This backup is from "' + shopNamed(billing.book.settings)
+        + '", not "' + shopNamed(current.settings) + '". Nothing was restored.');
     }
   }
   const stockRaw = halves.stock != null ? JSON.stringify(halves.stock) : null;

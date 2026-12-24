@@ -425,16 +425,17 @@ async function main() {
   const enName = inEn.rows.find((r) => r.t === 'kv' && r.left === 'Ramesh');
   eq('and the customer in English', enName && enName.left, 'Ramesh');
 
-  // A shop that has not typed the Kannada names yet must not get blank lines.
+  // Build 120: a Kannada slip prints the Kannada boxes only. An empty one prints nothing, not the
+  // English name the shop had just taken off; a customer's name still falls back.
   const noKn = shared.buildReceipt(
     { ...BILL, customer: { id: 'p1', name: 'Ramesh', phone: '9886012345' } },
     { ...SETTINGS, language: 'kn' },
     shared.receiptLabelsFor('kn'),
   );
-  const fellBack = noKn.rows.find((r) => r.t === 'center');
-  eq('with no Kannada shop name the English one stands', fellBack && fellBack.text, SETTINGS.shopName);
+  check('with no Kannada shop name none is printed', !JSON.stringify(noKn.rows).includes(SETTINGS.shopName));
+  check('and no blank line stands in its place', !noKn.rows.some((r) => r.t === 'center' && !String(r.text).trim()));
   const fellBackName = noKn.rows.find((r) => r.t === 'kv' && r.left === 'Ramesh');
-  eq('and so does the English customer name', fellBackName && fellBackName.left, 'Ramesh');
+  eq('the English customer name still stands', fellBackName && fellBackName.left, 'Ramesh');
 
   // And a customer who only ever had the Kannada box shows in English mode too.
   const knOnly = shared.buildReceipt(
@@ -1382,9 +1383,12 @@ async function main() {
     eq('an unknown paper size is rejected', (await call('/api/settings', {
       method: 'PUT', headers: auth, body: JSON.stringify({ paper: '99mm' }),
     })).status, 400);
-    eq('an empty shop name is rejected', (await call('/api/settings', {
-      method: 'PUT', headers: auth, body: JSON.stringify({ shopName: '   ' }),
-    })).status, 400);
+    // Build 120: the name can be taken off, and the one it had is kept aside for backups.
+    const named = (await call('/api/settings', { headers: auth })).body.shopName;
+    const nameless = (await call('/api/settings', { method: 'PUT', headers: auth, body: JSON.stringify({ shopName: '   ' }) })).body;
+    check('the shop name can be emptied', nameless.shopName === '' && nameless.shopNameWas === named, JSON.stringify([nameless.shopName, nameless.shopNameWas, named]));
+    eq('and it stays empty when read again', (await call('/api/settings', { headers: auth })).body.shopName, '');
+    eq('and can be typed back', (await call('/api/settings', { method: 'PUT', headers: auth, body: JSON.stringify({ shopName: named }) })).body.shopName, named);
     eq('a forged token is refused',
       (await call('/api/bills', { headers: { authorization: 'Bearer not.a.token' } })).status, 401);
 

@@ -309,7 +309,10 @@ export type Customer = {
 export type CustomerGift = { year: number; at: string; note?: string };
 
 export type Settings = {
+  /** May be empty (build 120): no name on English bills, and the app's own name on its screens. */
   shopName: string;
+  /** The last name `shopName` had before it was emptied, set by the server: a backup is known by it. */
+  shopNameWas?: string;
   footer: string;
   /** Which roll the shop's printer takes. Decides how wide the receipt is laid out. */
   paper: PaperKey;
@@ -330,7 +333,10 @@ export type Settings = {
   gstin: string;
   /** Whether that number goes on the slip. A shop may hold one and not print it. */
   showGstin: boolean;
-  /** The shop name and the footer line in Kannada, shown and printed when the shop is Kannada. */
+  /**
+   * The shop name and the footer line in Kannada: shown when the app is in Kannada, printed when the
+   * paper is. Empty prints nothing (paperText); on the app's screens the English one stands.
+   */
   shopNameKn: string;
   /**
    * The shop's address (and anything else for under the name: a phone number, a landmark), in
@@ -380,6 +386,20 @@ export function receiptLangOf(s: { language?: string; receiptKannada?: boolean }
   if (s.receiptKannada === true) return 'kn';
   if (s.receiptKannada === false) return 'en';
   return s.language === 'kn' ? 'kn' : 'en';
+}
+
+/**
+ * What the shop typed for the paper: exactly the box of the paper's language, '' when it is empty
+ * (build 120). It used to fall back to the other language, so a shop that emptied its Kannada name
+ * went on getting the English one on every Kannada bill. The app's own screens still use pickLang.
+ */
+export function paperText(en: string | undefined, kn: string | undefined, lang: Lang): string {
+  return ((lang === 'kn' ? kn : en) ?? '').trim();
+}
+
+/** The shop's name on a bill, a payment slip or a message to a customer; '' when none is to show. */
+export function shopNameOnPaper(s: { shopName?: string; shopNameKn?: string; language?: string; receiptKannada?: boolean }): string {
+  return paperText(s.shopName, s.shopNameKn, receiptLangOf(s));
 }
 
 export function receiptStyleOf(s: { receiptStyle?: ReceiptStyle | string; hiddenReceipt?: HiddenReceipt | string }): ReceiptStyle {

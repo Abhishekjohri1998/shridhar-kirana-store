@@ -16,7 +16,7 @@ import { C, R, SP, TYPE, handFont, shadow } from '../theme';
 export function LoginScreen({ locked = false }: { locked?: boolean }) {
   const shop = useShop();
   const [pin, setPin] = useState('');
-  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang);
+  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang) || shop.t('app.brand');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

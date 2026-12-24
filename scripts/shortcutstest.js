@@ -420,7 +420,7 @@ console.log('\nTyped quantity in front of an item (stockQueryOf)');
   const noAddr = S.buildReceipt(oneLine, { ...S.DEFAULT_SETTINGS, shopName: 'Shridhar Kirani', gstin: '29ABCDE1234F1Z5' });
   check('no address: nothing printed for it', noAddr.rows[1].text.startsWith('GSTIN'));
   eq('the Kannada one on a Kannada receipt', S.shopAddressLines({ shopAddress: 'Main Road', shopAddressKn: 'ಮುಖ್ಯ ರಸ್ತೆ' }, 'kn'), ['ಮುಖ್ಯ ರಸ್ತೆ']);
-  eq('the English one when there is no Kannada', S.shopAddressLines({ shopAddress: 'Main Road' }, 'kn'), ['Main Road']);
+  eq('none when the Kannada box is empty (build 120)', S.shopAddressLines({ shopAddress: 'Main Road' }, 'kn'), []);
   eq('written on two lines, printed on two', S.shopAddressLines({ shopAddress: 'Main Road\nPh 9000000000' }, 'en'), ['Main Road', 'Ph 9000000000']);
   const pdfText = S.billPdfPages(oneLine, { ...S.DEFAULT_SETTINGS, shopName: 'Shridhar Kirani', shopAddress: 'Main Road, Hosapete 583201', shopPhone: '98860 12345' })[0].ops.filter((o) => o.t === 'text').map((o) => o.text);
   check('and on the PDF, under the name', pdfText[0] === 'Shridhar Kirani' && pdfText[1] === 'Main Road, Hosapete 583201', JSON.stringify(pdfText.slice(0, 3)));
@@ -428,7 +428,7 @@ console.log('\nTyped quantity in front of an item (stockQueryOf)');
   // The shop's phone, under the address.
   const withPhone = S.buildReceipt(oneLine, { ...S.DEFAULT_SETTINGS, shopName: 'Shridhar Kirani', shopAddress: 'Main Road', shopPhone: '98860 12345, 08394-226655' });
   eq('the phone prints under the address', withPhone.rows[2].text, 'Phone: 98860 12345, 08394-226655');
-  const knPhone = S.buildReceipt(oneLine, { ...S.DEFAULT_SETTINGS, shopName: 'Shop', shopPhone: '98860 12345', language: 'kn' }, S.receiptLabelsFor('kn'));
+  const knPhone = S.buildReceipt(oneLine, { ...S.DEFAULT_SETTINGS, shopName: 'Shop', shopNameKn: 'ಅಂಗಡಿ', shopPhone: '98860 12345', language: 'kn' }, S.receiptLabelsFor('kn'));
   eq('with the Kannada label on a Kannada receipt', knPhone.rows[1].text, 'ಫೋನ್: 98860 12345');
   check('no phone: nothing printed for it', !noAddr.rows.some((r) => String(r.text || '').startsWith('Phone')));
 

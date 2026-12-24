@@ -1,5 +1,5 @@
 import { namelessLines, printedLines } from './link';
-import { receiptLangOf, receiptStyleOf, type Bill, type BillLine, type Ink, type Quotation, type Settings, type HiddenReceipt, type ReceiptStyle } from './types';
+import { paperText, receiptLangOf, receiptStyleOf, shopNameOnPaper, type Bill, type BillLine, type Ink, type Quotation, type Settings, type HiddenReceipt, type ReceiptStyle } from './types';
 import { lineAmount, lineAmountText, money, qtyText, rateText, round2, roundedRate } from './money';
 import { INK_BLEED, INK_GUTTER, INK_STROKE_DOTS, inkBounds, inkRowFit, inkSlipScale } from './ink';
 import { inkMaxWidth, paperProfile } from './paper';
@@ -214,9 +214,9 @@ export function readLabelMm(raw: unknown): number {
   return Number.isFinite(n) && n >= 12 && n <= 100 ? Math.round(n * 10) / 10 : LABEL_DEFAULT_MM;
 }
 
-/** The shop's address for the paper, in its language (falling back to the other), line by line. */
+/** The shop's address for the paper, from the box of its language (paperText), line by line. */
 export function shopAddressLines(settings: Pick<Settings, 'shopAddress' | 'shopAddressKn'>, lang: 'en' | 'kn'): string[] {
-  return pickLang(settings.shopAddress ?? '', settings.shopAddressKn ?? '', lang)
+  return paperText(settings.shopAddress, settings.shopAddressKn, lang)
     .split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3);
 }
 
@@ -370,11 +370,19 @@ export function quotationAsBill(q: Quotation): Bill {
   };
 }
 
-/** The top of every slip: the shop's name, address, phone and GST number. */
+/** The foot of every slip: the shop's own line, or nothing when that box is empty (build 120). */
+function footerRows(settings: Settings, lang: 'en' | 'kn'): Row[] {
+  const footer = paperText(settings.footer, settings.footerKn, lang);
+  return footer
+    ? [{ t: 'sep' }, { t: 'space', h: 3 }, { t: 'center', text: footer, size: 22 }, { t: 'space', h: 4 }]
+    : [{ t: 'sep' }, { t: 'space', h: 4 }];
+}
+
+/** The top of every slip: the shop's name, address, phone and GST number, each only when there is one. */
 function shopHeaderRows(settings: Settings, labels: ReceiptLabels, lang: 'en' | 'kn'): Row[] {
-  const rows: Row[] = [
-    { t: 'center', text: pickLang(settings.shopName, settings.shopNameKn, lang), size: 30, bold: true },
-  ];
+  const rows: Row[] = [];
+  const shopName = shopNameOnPaper(settings);
+  if (shopName) rows.push({ t: 'center', text: shopName, size: 30, bold: true });
   // The address under the name, each line it was written as; the printers wrap a long one.
   for (const line of shopAddressLines(settings, lang)) rows.push({ t: 'center', text: line, size: 20 });
   // And the shop's phone, so a customer can ring with the slip in hand.
@@ -466,12 +474,7 @@ export function buildPaymentReceipt(
     );
   }
 
-  rows.push(
-    { t: 'sep' },
-    { t: 'space', h: 3 },
-    { t: 'center', text: pickLang(settings.footer, settings.footerKn, lang), size: 22 },
-    { t: 'space', h: 4 },
-  );
+  rows.push(...footerRows(settings, lang));
   return { width: paperProfile(settings.paper).dots, rows };
 }
 
@@ -550,9 +553,9 @@ export function buildReceipt(
 ): ReceiptDoc {
   const quotation = bill.kind === 'quotation';
   /*
-   * Which script the slip speaks. The shop's own language setting decides, and each name falls
-   * through to the other when only one was filled in -- so a shop that has not typed a Kannada
-   * name yet still gets its English one on the paper rather than a blank line.
+   * Which script the slip speaks. The shop's own language setting decides. A customer's name falls
+   * through to the other when only one was filled in; the shop's own name, address and footer do
+   * not (build 120): they are what was typed for this paper, and an empty box prints nothing.
    */
   // Its own switch (receiptKannada), so the app can be in English and the paper in Kannada.
   const lang = receiptLangOf(settings);
@@ -786,12 +789,7 @@ export function buildReceipt(
     );
   }
 
-  rows.push(
-    { t: 'sep' },
-    { t: 'space', h: 3 },
-    { t: 'center', text: pickLang(settings.footer, settings.footerKn, lang), size: 22 },
-    { t: 'space', h: 4 },
-  );
+  rows.push(...footerRows(settings, lang));
 
   return { width: paperProfile(settings.paper).dots, rows };
 }

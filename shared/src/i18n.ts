@@ -441,6 +441,8 @@ const EN = {
   'hist.couldNotPrint': 'Could not print',
 
   'set.slipSection': 'What prints on the slip',
+  'set.slipNoteEn': 'Bills print in English now: the name, footer line and address come from the English boxes. A box left empty prints nothing.',
+  'set.slipNoteKn': 'Bills print in Kannada now: the name, footer line and address come from the Kannada boxes. A box left empty prints nothing.',
   'set.shopName': 'Shop name',
   'set.footer': 'Footer line',
   'set.shopNameKn': 'Shop name in Kannada',
@@ -1017,6 +1019,8 @@ const KN: Record<MsgKey, string> = {
   'hist.couldNotPrint': 'ಪ್ರಿಂಟ್ ಆಗಲಿಲ್ಲ',
 
   'set.slipSection': 'ರಸೀದಿಯಲ್ಲಿ ಪ್ರಿಂಟ್ ಆಗುವುದು',
+  'set.slipNoteEn': 'ಈಗ ಬಿಲ್ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಪ್ರಿಂಟ್ ಆಗುತ್ತದೆ: ಹೆಸರು, ಕೊನೆಯ ಸಾಲು ಮತ್ತು ವಿಳಾಸ ಇಂಗ್ಲಿಷ್ ಬಾಕ್ಸ್‌ಗಳಿಂದ ಬರುತ್ತವೆ. ಖಾಲಿ ಬಿಟ್ಟರೆ ಏನೂ ಪ್ರಿಂಟ್ ಆಗುವುದಿಲ್ಲ.',
+  'set.slipNoteKn': 'ಈಗ ಬಿಲ್ ಕನ್ನಡದಲ್ಲಿ ಪ್ರಿಂಟ್ ಆಗುತ್ತದೆ: ಹೆಸರು, ಕೊನೆಯ ಸಾಲು ಮತ್ತು ವಿಳಾಸ ಕನ್ನಡ ಬಾಕ್ಸ್‌ಗಳಿಂದ ಬರುತ್ತವೆ. ಖಾಲಿ ಬಿಟ್ಟರೆ ಏನೂ ಪ್ರಿಂಟ್ ಆಗುವುದಿಲ್ಲ.',
   'set.shopName': 'ಅಂಗಡಿಯ ಹೆಸರು',
   'set.footer': 'ಕೊನೆಯ ಸಾಲು',
   'set.shopNameKn': 'ಅಂಗಡಿಯ ಹೆಸರು (ಕನ್ನಡ)',

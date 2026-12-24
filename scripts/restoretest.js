@@ -232,6 +232,15 @@ async function main() {
     const foreign = await restore({ ...backup, shop: { name: 'Other Shop', nameKn: '', gstin: '' }, settings: { ...backup.settings, shopName: 'Other Shop', shopNameKn: '' } });
     eq('another shop\'s backup is refused', foreign.status, 409);
     check('naming both shops', /Other Shop/.test(String(foreign.body && foreign.body.error)), JSON.stringify(foreign.body));
+    // Build 120: the shop took its name off its bills. Its own backup is still known, another's is not.
+    const known = JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e',
+      "const { sameShop } = require('" + path.join(ROOT, 'server', 'src').replace(/\\/g, '/') + "/backup.ts');"
+        + " const mine = { shopName: '', shopNameWas: 'Restore Test Stores', shopNameKn: '', gstin: '' };"
+        + " console.log(JSON.stringify([sameShop(mine, { shopName: 'Restore Test Stores' }), sameShop({ shopName: 'Restore Test Stores' }, mine), sameShop(mine, mine),"
+        + " sameShop(mine, { shopName: 'Other Shop' }), sameShop({ shopName: '' }, { shopName: '' }), sameShop(mine, { shopName: '' })])); process.exit(0);",
+    ], { cwd: path.join(ROOT, 'server'), encoding: 'utf8' }).trim().split('\n').pop());
+    eq('a shop that emptied its name still knows its own backup', known.slice(0, 3).join(), 'true,true,true');
+    eq("and not another shop's, nor one with no name at all", known.slice(3).join(), 'false,false,false');
     eq('still no bills', (await call('/bills')).body.length, 0);
     eq('and no safety copy taken for a refusal', safetyFiles().length, 0);
 

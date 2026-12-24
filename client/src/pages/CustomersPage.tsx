@@ -24,7 +24,7 @@ import {
   type Customer,
   type Payment,
   whatsappNumber, customerTotal, customerTotals,
-  paymentAsText, pickLang, type PaymentSlip,
+  paymentAsText, shopNameOnPaper, type PaymentSlip,
   balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
   daysAgo,
 } from '@shridhar/shared';
@@ -229,7 +229,7 @@ export function CustomersPage() {
   /* WhatsApp from the website: wa.me with the slip as text, in the customer's chat. */
   const whatsappSlip = (p: Payment) => {
     if (!open) return;
-    const text = paymentAsText(slipOf(p), pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang), shop.receiptLabels);
+    const text = paymentAsText(slipOf(p), shopNameOnPaper(shop.settings), shop.receiptLabels);
     window.open('https://wa.me/' + whatsappNumber(open.customer) + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
   };
 

@@ -388,6 +388,7 @@ export function SettingsScreen() {
 
       <Card style={styles.card}>
         <SectionTitle>{t('set.slipSection')}</SectionTitle>
+        <Text style={styles.hint}>{receiptLangOf(shop.settings) === 'kn' ? t('set.slipNoteKn') : t('set.slipNoteEn')}</Text>
         <ScriptField
           label={t('set.shopName')}
           value={shopName}
@@ -412,8 +413,8 @@ export function SettingsScreen() {
             commitFooter(next, false);
           }}
         />
-        {/* Boxes of their own, for a Kannada keypad. Shown and printed in place of the English
-            ones whenever the shop is set to Kannada; left empty, the English ones stand. */}
+        {/* Boxes of their own, for a Kannada keypad: what a bill in Kannada prints (paperText). Left
+            empty, nothing is printed; only the app's own screens fall back to the English ones. */}
         <Field
           label={t('set.shopNameKn')}
           value={shopNameKn}

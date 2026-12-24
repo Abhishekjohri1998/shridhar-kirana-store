@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
-  billPdfName, billPdfPages, buildBarcodeLabel, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, pickLang,
+  billPdfName, billPdfPages, buildBarcodeLabel, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, shopNameOnPaper,
   lineHasSomething, printSpeedOf, whatsappNumber,
   type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
@@ -338,7 +338,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       let file = '';
       try {
-        const text = pickLang(settings.shopName, settings.shopNameKn, shop.lang) + ' · '
+        const name = shopNameOnPaper(settings);
+        const text = (name ? name + ' · ' : '')
           + (bill.kind === 'quotation' ? shop.t('hist.quoteNo', { no: bill.no }) : shop.t('hist.billNo', { no: bill.no })) + ' · ' + money(bill.total);
         // The PDF where this build can hand WhatsApp one; the slip's picture where it cannot.
         const pdf = whatsAppTakesPdf();
@@ -415,7 +416,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       try {
         const file = await writeSlipPicture(slip, settings);
-        const text = pickLang(settings.shopName, settings.shopNameKn, shop.lang) + ' · ' + shop.t('pay.slip') + ' · '
+        const name = shopNameOnPaper(settings);
+        const text = (name ? name + ' · ' : '') + shop.t('pay.slip') + ' · '
           + money(slip.amount);
         try {
           await shareToWhatsApp(number, file, text);

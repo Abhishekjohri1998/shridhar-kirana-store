@@ -1178,7 +1178,50 @@ function build117b() {
   check('pdf: items 16 pt in a narrower table', shared.PDF_TABLE_W === 404 && rd('shared/src/billPdf.ts').includes('const ITEM_SIZE = 16;'));
 }
 
+/** Build 120: a bill prints the boxes of its own language, and an empty box prints nothing. */
+function build120() {
+  const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+  console.log('\nThe shop name on paper (build 120)');
+  const live = { ...shared.DEFAULT_SETTINGS, shopName: 'Shridhar Kirani And General Stores', shopNameKn: '', footer: 'Thank you, Visit again!', footerKn: 'ಧನ್ಯವಾದಗಳು, ಮತ್ತೆ ಬನ್ನಿ!', shopAddress: 'Main Road', shopAddressKn: '', language: 'en', receiptKannada: true, gstin: '29ABCDE1234F1Z5', showGstin: false };
+  const bill = { id: 'b', no: 7, at: '2026-12-24T09:00:00.000Z', lines: [{ itemId: 'a', nameKn: 'Star', nameEn: '', qty: 1, rate: 110 }], total: 110, paid: 110, balance: 0, showBalance: false, note: '' };
+  const slip = { amount: 50, at: bill.at, customer: { name: 'Renu' }, balance: 0 };
+  const texts = (s) => {
+    const l = shared.receiptLabelsFor(shared.receiptLangOf(s));
+    return {
+      slip: JSON.stringify(shared.buildReceipt(bill, s, l).rows),
+      pay: JSON.stringify(shared.buildPaymentReceipt(slip, s, l).rows),
+      quote: JSON.stringify(shared.buildReceipt({ ...bill, kind: 'quotation' }, s, l).rows),
+      pdf: JSON.stringify(shared.billPdfPages(bill, s, l)),
+      longPdf: JSON.stringify(shared.billPdfPages({ ...bill, lines: Array.from({ length: 90 }, (_, i) => ({ ...bill.lines[0], itemId: 'x' + i })) }, s, l)),
+      chat: shared.billAsText(bill, shared.shopNameOnPaper(s), l),
+      payChat: shared.paymentAsText(slip, shared.shopNameOnPaper(s), l),
+    };
+  };
+  const has = (t, w) => Object.entries(t).filter(([, v]) => v.includes(w)).map(([k]) => k).join();
+  const every = 'slip,pay,quote,pdf,longPdf,chat,payChat';
+  const now = texts(live);
+  check("the shop's own settings: a Kannada bill with the Kannada name emptied has no shop name anywhere", has(now, 'Shridhar') === '', has(now, 'Shridhar'));
+  check('nor the address of the other language', has(now, 'Main Road') === '', has(now, 'Main Road'));
+  check('the Kannada footer still prints', has(now, 'ಧನ್ಯವಾದ') === 'slip,pay,quote,pdf,longPdf', has(now, 'ಧನ್ಯವಾದ'));
+  check('a message starts with the bill, not a blank line', now.chat.startsWith(shared.receiptLabelsFor('kn').bill) && !now.payChat.startsWith('\n'), now.chat.slice(0, 30));
+  check('a later PDF page has no loose dot before the bill number', !/"text":"\s*·/.test(now.longPdf));
+  check('typed again, it is on all of them at once', has(texts({ ...live, shopNameKn: 'ಶ್ರೀಧರ್' }), 'ಶ್ರೀಧರ್') === every);
+  const en = texts({ ...live, receiptKannada: false });
+  check('an English bill prints the English name', has(en, 'Shridhar Kirani And General Stores') === every, has(en, 'Shridhar'));
+  check('and none once that box is emptied, Kannada name or not', !/ಶ್ರೀಧರ್|Shridhar/.test(JSON.stringify(texts({ ...live, receiptKannada: false, shopName: '', shopNameKn: 'ಶ್ರೀಧರ್' }))));
+  const bare = shared.buildReceipt(bill, { ...live, footerKn: '' }, shared.receiptLabelsFor('kn')).rows;
+  check('emptied boxes leave no blank lines behind', !bare.some((r) => r.t === 'center' && !String(r.text).trim()) && bare[0].t === 'space', JSON.stringify(bare.slice(0, 3)));
+  // The app: its own name on screen, and the settings say which boxes are printed.
+  for (const p of ['mobile/App.tsx', 'mobile/src/screens/LoginScreen.tsx', 'mobile/src/screens/PersonLoginScreen.tsx', 'client/src/App.tsx', 'client/src/pages/LoginPage.tsx']) {
+    check(p + ': a shop with no name shows the app\'s', rd(p).includes("shop.settings.shopNameKn, shop.lang) || shop.t('app.brand')"));
+  }
+  for (const p of ['mobile/src/screens/SettingsScreen.tsx', 'client/src/pages/SettingsPage.tsx']) {
+    check(p + ': says which boxes are printed', rd(p).includes("receiptLangOf(shop.settings) === 'kn' ? t('set.slipNoteKn') : t('set.slipNoteEn')"));
+  }
+}
+
 async function main() {
+  build120();
   build117();
   build116();
   build115();

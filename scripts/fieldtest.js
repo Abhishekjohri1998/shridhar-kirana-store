@@ -149,8 +149,8 @@ accepts(F.parseQuietDays, 'quiet days', ' 45 ', 45);
 accepts(F.parseQuietDays, 'quiet days', '3650', 3650);
 
 console.log('\nShop name and footer');
-rejects(F.checkShopName, 'shop name', '');
-rejects(F.checkShopName, 'shop name', '    ');
+// Build 120: an empty name is the shop wanting none on its bills.
+check('shop name may be emptied', F.checkShopName('').ok && F.checkShopName('    ').ok && F.checkShopName('    ').value === '');
 rejects(F.checkShopName, 'shop name', 'x'.repeat(81));
 check('shop name accepts a normal name', F.checkShopName(' Shridhar Kirani Stores ').ok);
 check('shop name is trimmed', F.checkShopName('  Shop  ').value === 'Shop');

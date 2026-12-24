@@ -31,7 +31,7 @@ export function LoginPage() {
     <div className="signin">
       <form className="signin-card" onSubmit={submit}>
         <Mark className="signin-mark" />
-        <h1>{pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang)}</h1>
+        <h1>{pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang) || shop.t('app.brand')}</h1>
         <p className="signin-sub">{shop.t('login.prompt')}</p>
 
         {error ? (

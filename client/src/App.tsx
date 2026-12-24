@@ -56,7 +56,7 @@ export function App() {
         </div>
 
         <header className="topbar">
-          <h1>{pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang)}</h1>
+          <h1>{pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang) || shop.t('app.brand')}</h1>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Calculator />
             <span className="badge">{shop.t('app.today', { amount: money(shop.today.total) })}</span>

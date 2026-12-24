@@ -19,7 +19,7 @@ export function PersonLoginScreen() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang);
+  const shopName = pickLang(shop.settings.shopName, shop.settings.shopNameKn, shop.lang) || shop.t('app.brand');
 
   const submit = async () => {
     if (!phone.trim() || !pin.trim()) {
