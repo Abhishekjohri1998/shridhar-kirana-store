@@ -23,6 +23,8 @@ type ShridharNative = {
   setScanCatch?: (on: boolean) => void;
   /** Absent in builds before 117. */
   setTextPen?: (on: boolean) => void;
+  /** Absent in builds before 119. */
+  setPenStrips?: (on: boolean) => void;
   /** Absent in builds before 102. */
   msSinceStylus?: () => Promise<number>;
   /** Absent in builds before 97. */
@@ -182,11 +184,23 @@ export async function msSinceStylus(): Promise<number | null> {
  * near a box, not only on it -- and the writing went into the box. In Write mode the pen no longer
  * types into boxes; a tap still opens the keyboard, and Type mode (or any other screen) brings the
  * pen-into-box handwriting back.
+ *
+ * Type mode with a line turned to writing (build 119): the pen on that line's strip wrote into the
+ * line above, where the cursor was. On such a bill the pen types only when it is right on a box.
  */
 let billShowing = false;
 let billWriting = false;
+let billStrips = false;
 function applyTextPen(): void {
-  try { mod?.setTextPen?.(!(billShowing && billWriting)); } catch { /* an older build */ }
+  try {
+    mod?.setTextPen?.(!(billShowing && billWriting));
+    mod?.setPenStrips?.(billShowing && !billWriting && billStrips);
+  } catch { /* an older build */ }
+}
+/** A line of the bill on screen shows a writing strip. */
+export function setBillStrips(on: boolean): void {
+  billStrips = on;
+  applyTextPen();
 }
 /** The Bill screen is the one in front (App.tsx). */
 export function setBillShowing(on: boolean): void {

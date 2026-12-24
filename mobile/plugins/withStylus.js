@@ -98,6 +98,11 @@
  *     box, not only on it. setTextPen(false) switches it off for every EditText (the Bill screen in
  *     Write mode); a tap still opens the keyboard. setTextPen(true) gives it back (Type mode, or any
  *     other screen). WebViews are untouched (item 16).
+ * 20. Build 119: a bill in Type mode with one line turned to a writing strip. The cursor was still in
+ *     the line above, so the pen on the strip wrote into that line's name (handwriting starts from a
+ *     stroke NEAR the focused box). While a bill has both (setPenStrips), the pen types only when it
+ *     is right on a text box; anywhere else its strokes go to the strips. Decided as the pen hovers
+ *     and again as it touches, before Android's own check, which runs once the pen has moved.
  * 10. Stock tab handwriting refresh (build 79): `refreshHandwriting()` finds the WebView(s) under
  *     the root, switches handwriting on again and gives the shown one focus. The Stock screen calls
  *     it when the tab comes to the front and when the app resumes on Stock.
@@ -350,10 +355,48 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     if (v is WebView) return
     if (v is EditText) {
-      try { if (v.isAutoHandwritingEnabled != textPenOn) v.setAutoHandwritingEnabled(textPenOn) } catch (e: Throwable) { }
+      val want = textPenNow()
+      try { if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want) } catch (e: Throwable) { }
       return
     }
     if (v is ViewGroup) for (i in 0 until v.childCount) applyTextPen(v.getChildAt(i))
+  }
+
+  /**
+   * Build 119: the bill on screen has writing strips among its typing boxes, so the pen types only
+   * when it is right on a box. See the plugin's header, item 20.
+   */
+  @ReactMethod fun setPenStrips(on: Boolean) {
+    if (penStrips == on) return
+    penStrips = on
+    UiThreadUtil.runOnUiThread {
+      try {
+        // Off the boxes until the pen is seen on one.
+        penOffBox = penStrips
+        currentActivity?.window?.decorView?.let { applyTextPen(it) }
+      } catch (e: Throwable) { }
+    }
+  }
+
+  /** The pen hovers or touches at (x, y) in the window, on a bill with strips: is it on a text box? */
+  internal fun penOnBill(x: Float, y: Float) {
+    val root = currentActivity?.window?.decorView ?: return
+    val off = !boxAt(root, x, y)
+    if (off == penOffBox) return
+    penOffBox = off
+    applyTextPen(root)
+  }
+
+  /** Whether a text box that is showing is under (x, y) in window coordinates. */
+  private fun boxAt(v: View, x: Float, y: Float): Boolean {
+    if (v.visibility != View.VISIBLE || v is WebView) return false
+    if (v is EditText) {
+      val r = android.graphics.Rect()
+      // The part on screen only: a box scrolled away under another part of the bill does not count.
+      return v.getGlobalVisibleRect(r) && r.contains(x.toInt(), y.toInt())
+    }
+    if (v is ViewGroup) for (i in v.childCount - 1 downTo 0) if (boxAt(v.getChildAt(i), x, y)) return true
+    return false
   }
 
   /** Build 102: milliseconds since the S Pen last touched or hovered over the glass; -1 if never. */
@@ -626,6 +669,14 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
     @Volatile @JvmStatic var webPen = false
     /** Build 117: Android's handwriting in the app's own text boxes (off on the Bill screen in Write mode). */
     @Volatile @JvmStatic var textPenOn = true
+    /** Build 119: the bill has writing strips among its typing boxes, and the pen is not on a box. */
+    @Volatile private var penStrips = false
+    @Volatile private var penOffBox = false
+    /** While the pen hovers, it is looked up at most once in this many ms. */
+    const val PEN_LOOK_MS = 40L
+    private var lastPenLook = 0L
+    /** Whether the pen may write into the app's own text boxes right now. */
+    @JvmStatic fun textPenNow(): Boolean = textPenOn && !(penStrips && penOffBox)
     /** Build 102: when the S Pen last touched or hovered (uptime ms), for msSinceStylus. */
     @Volatile private var lastStylusAt = 0L
     /** Smaller than this on either side, a WebView is not a page anybody writes in (build 99). */
@@ -902,6 +953,14 @@ class ShridharNativeModule(private val ctx: ReactApplicationContext) : ReactCont
       if (webPen && tool == MotionEvent.TOOL_TYPE_STYLUS && (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_DOWN)) {
         try { instance?.penOverWeb(ev.rawX, ev.rawY) } catch (e: Throwable) { }
       }
+      // Build 119: strips and typing boxes on one bill. A touch is always looked up, a hover now and then.
+      if (penStrips) {
+        val hover = act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_MOVE
+        if (act == MotionEvent.ACTION_DOWN || (hover && ev.eventTime - lastPenLook >= PEN_LOOK_MS)) {
+          lastPenLook = ev.eventTime
+          try { instance?.penOnBill(ev.x, ev.y) } catch (e: Throwable) { }
+        }
+      }
       val buttons = MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY
       val now = tool == MotionEvent.TOOL_TYPE_ERASER || (ev.buttonState and buttons) != 0
       // Only changes are sent. Lifting the pen is not a change: the button may still be held.
@@ -993,7 +1052,8 @@ class ShridharKeyCatcher(context: Context) : FrameLayout(context) {
     }
     if (v is EditText) {
       // Build 117: off while the Bill screen is in Write mode (setTextPen), on everywhere else.
-      val want = ShridharNativeModule.textPenOn
+      // Build 119: off too while the pen is beside the boxes of a bill that has writing strips.
+      val want = ShridharNativeModule.textPenNow()
       if (v.isAutoHandwritingEnabled != want) v.setAutoHandwritingEnabled(want)
       return
     }

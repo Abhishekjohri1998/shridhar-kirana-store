@@ -299,6 +299,18 @@ so an address set by hand afterwards, sslip.io included, is kept. Settings' stoc
 - **Every open tab is told to stock,** the ones not showing once a minute (`parkedToTell`): stock's
   worker screen lists open bills only, and a bill waiting in a tab used to drop off it.
 
+**Build 119** (24 Dec: the pen on a writing line went into the line above):
+
+In Type mode with one line turned to writing (its pen button), the cursor stayed in the line above, and
+Android starts pen-to-text from a stroke NEAR the focused box. Build 117 only switched that off in
+Write mode.
+- `setPenStrips` (`withStylus.js`, item 20; `setBillStrips` in `native.ts`): while a typed bill has a
+  writing strip, the pen types only when it is right on a text box, looked up on every pen touch and
+  as it hovers. Bills with no strip, and other screens, are as before.
+- The pen button also takes the cursor out of whatever box it was in (`Keyboard.dismiss`).
+- **Compile the Kotlin alone** with build-apk.sh's exports (JAVA_HOME, ANDROID_SDK_ROOT,
+  `EXPO_NO_METRO_WORKSPACE_ROOT=1`) and `./gradlew :app:compileReleaseKotlin --no-daemon`, about 3 min.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

@@ -1159,8 +1159,21 @@ function build117b() {
   check('tablet: quotation switch is the first thing under This device', set.indexOf('<QuoteOnlySwitch />') > set.indexOf("<SectionTitle>{t('set.deviceSection')}</SectionTitle>") && set.indexOf('<QuoteOnlySwitch />') < set.indexOf('{shop.serverUrl}</Text>'));
   // The pen stays out of text boxes in Write mode.
   const plugin = rd('mobile/plugins/withStylus.js');
-  check('native: setTextPen, and the layout pass follows it', plugin.includes('@ReactMethod fun setTextPen(on: Boolean)') && plugin.includes('val want = ShridharNativeModule.textPenOn'));
+  check('native: setTextPen, and the layout pass follows it', plugin.includes('@ReactMethod fun setTextPen(on: Boolean)') && plugin.includes('val want = ShridharNativeModule.textPenNow()'));
   check('bill: Write mode switches it off', rd('mobile/src/screens/BillScreen.tsx').includes("setBillWriting(newLines === 'ink')") && rd('mobile/App.tsx').includes("setBillShowing(working && app === 'billing' && tab === 'bill')"));
+  // Type mode with a line turned to writing (build 119): the pen on it wrote into the line above.
+  {
+    const line = (over) => ({ itemId: 'a', nameKn: '', nameEn: '', qty: 1, rate: 0, ...over });
+    const strips = (cart, writing) => cart.some((l) => shared.lineIsWriting(l, writing[l.itemId], 'text'));
+    const star = line({ itemId: 'a', nameKn: 'Star', rate: 110, lastMode: 'text' });
+    check('typed bill: its blank last line is no writing strip', !strips([star, line({ itemId: 'b' })], {}));
+    check('typed bill: a line turned to writing is', strips([star, line({ itemId: 'b' })], { b: true }));
+    const bs = rd('mobile/src/screens/BillScreen.tsx');
+    const nat = rd('mobile/src/lib/native.ts');
+    check('bill: tells the pen about its strips', bs.includes('const hasStrips = shop.cart.some((l) => lineIsWriting(l, writing[l.itemId], newLines));') && bs.includes('setBillStrips(hasStrips)'));
+    check('bill: turning a line to writing takes the cursor out of the other box', bs.includes('if (!isWriting) Keyboard.dismiss();'));
+    check('native: only while the bill shows, and Write mode keeps its own rule', nat.includes('mod?.setPenStrips?.(billShowing && !billWriting && billStrips)'));
+  }
   // PDF items bigger and closer.
   check('pdf: items 16 pt in a narrower table', shared.PDF_TABLE_W === 404 && rd('shared/src/billPdf.ts').includes('const ITEM_SIZE = 16;'));
 }

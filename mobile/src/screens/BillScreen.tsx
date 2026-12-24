@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import {
   FALLBACK_UNIT, unitText, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
@@ -23,7 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePrint } from '../lib/usePrint';
 import { useShop } from '../lib/useShop';
 import { useStockSuggest } from '../lib/useStockSuggest';
-import { onHardwareKey, onHardwareScan, onHardwareShortcut, setBillWriting, setSuggestOpen, setTakeEnter, setUnitMenuOpen } from '../lib/native';
+import { onHardwareKey, onHardwareScan, onHardwareShortcut, setBillStrips, setBillWriting, setSuggestOpen, setTakeEnter, setUnitMenuOpen } from '../lib/native';
 import { api } from '../lib/api';
 import { DateTimeField } from '../components/DateTimeField';
 import { CameraScan } from '../components/CameraScan';
@@ -390,7 +390,10 @@ export function BillScreen() {
   };
   // Write mode keeps the pen out of the text boxes until Type is pressed (build 117, native.ts).
   useEffect(() => { setBillWriting(newLines === 'ink'); }, [newLines]);
-  useEffect(() => () => setBillWriting(false), []);
+  // Type mode with a line turned to writing: the pen types only right on a box (build 119, native.ts).
+  const hasStrips = shop.cart.some((l) => lineIsWriting(l, writing[l.itemId], newLines));
+  useEffect(() => { setBillStrips(hasStrips); }, [hasStrips]);
+  useEffect(() => () => { setBillWriting(false); setBillStrips(false); }, []);
   /*
    * Calculator billing (build 102): a keypad under the bill, each + one item. On for the bill it was
    * turned on for (build 105), not the device. Its items are found on the bill by their ids
@@ -1858,7 +1861,12 @@ export function BillScreen() {
                     isWriting ? t('bill.typeLine', { n: index + 1 })
                       : t('bill.handwriteLine', { n: index + 1 })
                   }
-                  onPress={() => setWriting((w) => ({ ...w, [line.itemId]: !isWriting }))}
+                  onPress={() => {
+                    // To the pen: the cursor leaves whichever box it was in, or the writing went there
+                    // (build 119; a tap here does not take it out by itself).
+                    if (!isWriting) Keyboard.dismiss();
+                    setWriting((w) => ({ ...w, [line.itemId]: !isWriting }));
+                  }}
                 >
                   <Text style={styles.slipUndo}>{isWriting ? '⌨' : '✎'}</Text>
                 </Pressable>
