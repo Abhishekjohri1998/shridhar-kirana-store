@@ -164,6 +164,8 @@ const customerPatch = z.object({
 /** Money received with no bill. */
 const paymentBody = z.object({
   amount: z.coerce.number().finite().positive().max(10_000_000),
+  // How much of it was digital (build 121); an older app does not say.
+  digital: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
   // When it was received; now when absent. Anything parseable, stored as ISO.
   at: z.string().trim().max(40).optional()
     .refine((v) => v == null || v === '' || Number.isFinite(Date.parse(v)), { message: 'not a date' }),
@@ -263,8 +265,10 @@ const BOOT = Date.now().toString(36);
 let bookWrites = 0;
 let bookWipes = 0;
 api.use((req, res, next) => {
-  // Bill drafts shown to stock, sign-ins and sessions are not the book.
-  if (req.method !== 'GET' && !/^\/(auth|stock)\//.test(req.path)) {
+  // Bill drafts shown to stock or to the other devices, sign-ins and sessions are not the book.
+  // `live` since build 121: a device tells its open bill every few seconds while it is written, and
+  // each of those made every device, that one too, load the whole book again.
+  if (req.method !== 'GET' && !/^\/(auth|stock|live)\//.test(req.path)) {
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
       bookWrites++;
@@ -416,6 +420,7 @@ api.post('/customers/:id/payments', handler(async (req, res) => {
   const body = paymentBody.parse(req.body);
   const payment = await getRepo().createPayment(id, {
     amount: body.amount,
+    ...(body.digital == null ? {} : { digital: body.digital }),
     ...(body.at ? { at: new Date(body.at).toISOString() } : {}),
     ...(body.note ? { note: body.note } : {}),
   });
@@ -667,6 +672,7 @@ api.put('/bills/:no', handler(async (req, res) => {
       lines: z.array(lineBody).min(1).max(200),
       customerId: z.string().trim().min(1).max(80).optional(),
       paid: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
+      digital: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       showBalance: z.boolean().optional(),
       hideNames: z.boolean().optional(),
       note: z.string().trim().max(200).optional(),
@@ -689,6 +695,7 @@ api.put('/bills/:no', handler(async (req, res) => {
     lines: savedLines(body.lines, roundTo),
     ...(body.customerId ? { customerId: body.customerId } : {}),
     ...(body.paid == null ? {} : { paid: body.paid }),
+    ...(body.digital == null ? {} : { digital: body.digital }),
     showBalance: body.showBalance ?? false,
     ...(body.hideNames ? { hideNames: true } : {}),
     ...(body.note ? { note: body.note } : {}),
@@ -1016,6 +1023,7 @@ api.post('/bills', handler(async (req, res) => {
       lines: z.array(lineBody).min(1).max(200),
       customerId: z.string().trim().min(1).max(80).optional(),
       paid: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
+      digital: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       showBalance: z.boolean().optional(),
       hideNames: z.boolean().optional(),
       // Capped because a note is a line or two. Unbounded, it is a way to fill the database and
@@ -1062,6 +1070,7 @@ api.post('/bills', handler(async (req, res) => {
       lines: savedLines(body.lines, roundTo),
       ...(body.customerId ? { customerId: body.customerId } : {}),
       ...(body.paid == null ? {} : { paid: body.paid }),
+      ...(body.digital == null ? {} : { digital: body.digital }),
       showBalance: body.showBalance ?? false,
       ...(body.hideNames ? { hideNames: true } : {}),
       ...(body.note ? { note: body.note } : {}),

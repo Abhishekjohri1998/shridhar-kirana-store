@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
-  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, liteBill, customerMatches, lastPriceOf, round2, roundToStep,
+  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, liteBill, customerMatches, lastPriceOf, digitalPart, moneyIn, round2, roundToStep,
   type Bill, type Customer, type Item, type Payment, type Quotation, type Settings, type TodaySummary,
   type CustomerGift,
 } from '@shridhar/shared';
@@ -150,7 +150,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       return lastPriceOf(ask, db.bills);
     },
 
-    createBill({ lines, customerId, paid, showBalance, hideNames, note, roundTo, draftId, clientId }: NewBill) {
+    createBill({ lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, draftId, clientId }: NewBill) {
       return serial(async () => {
         // Checked inside the queue, so two copies of one save racing each other cannot both pass.
         if (clientId && db.bills.some((b) => b.clientId === clientId)) throw new DuplicateClientId(clientId);
@@ -196,6 +196,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
           lines,
           total,
           paid: takings,
+          ...(digital == null ? {} : { digital: digitalPart(takings, digital) }),
           balance: row ? customerBalance(row) : round2(total - takings),
           previousBalance,
           previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
@@ -214,7 +215,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
-    editBill(no, { lines, customerId, paid, showBalance, hideNames, note, roundTo, at }) {
+    editBill(no, { lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, at }) {
       return serial(async () => {
         const bill = db.bills.find((b) => b.no === no);
         if (!bill) return 'missing';
@@ -254,6 +255,9 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         bill.lines = lines;
         bill.total = total;
         bill.paid = takings;
+        // An older app sends no split: the one the bill has stays, within what is now paid.
+        const split = digital ?? bill.digital;
+        if (split != null) bill.digital = digitalPart(takings, split); else delete bill.digital;
         bill.balance = row ? round2(previousBalance + total - takings) : round2(total - takings);
         bill.previousBalance = previousBalance;
         bill.previousBalanceAt = previousBalance === 0 ? null : previousBalanceAt;
@@ -379,7 +383,11 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         const t = new Date(b.at).getTime();
         return t >= start.getTime() && t < end.getTime();
       });
-      return { count: today.length, total: round2(today.reduce((s, b) => s + b.total, 0)) };
+      const payments = db.payments.filter((p) => {
+        const t = new Date(p.at).getTime();
+        return !p.cancelled && t >= start.getTime() && t < end.getTime();
+      });
+      return { count: today.length, total: round2(today.reduce((s, b) => s + b.total, 0)), ...moneyIn(today, payments) };
     },
 
     async listCustomers() {
@@ -476,13 +484,14 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
-    createPayment(customerId, { amount, at, note, kind }) {
+    createPayment(customerId, { amount, digital, at, note, kind }) {
       return serial(async () => {
         const row = db.customers.find((c) => c.id === customerId);
         if (!row) return null;
         const now = new Date().toISOString();
         const payment: Payment = {
           id: makePaymentId(), customerId, amount: round2(amount),
+          ...(digital == null ? {} : { digital: digitalPart(round2(amount), digital) }),
           at: at ?? now, note: note ?? '', createdAt: now,
           ...(kind ? { kind } : {}),
         };

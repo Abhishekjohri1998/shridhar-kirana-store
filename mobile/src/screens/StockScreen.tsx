@@ -16,6 +16,7 @@ import { checkLabel, type BarcodeLabel } from '../print/labels';
 import { onOpenStock, takePendingStockPath } from '../lib/stockNav';
 import {
   HEALTH_PROBE_EVERY_MS, HEALTH_PROBE_TIMEOUT_MS, healthUrl, movedAddress, reconnectDelayMs, reloadTarget, stockFirstLoad, stockPagePath,
+  readLabelRoll,
 } from '@shridhar/shared';
 import { C, R, TYPE } from '../theme';
 
@@ -589,8 +590,9 @@ export function StockScreen({ active = true, onOpenSettings }: { active?: boolea
       if (!labels.length) answer = { ok: false, error: 'Nothing to print' };
       else {
         try {
-          // The sticker's height comes with the request (build 107); absent, the usual inch.
-          await printer.printLabels(labels, Number(msg.copies) || 1, Number((msg as { heightMm?: unknown }).heightMm) || undefined);
+          // The roll comes with the request: the sticker's height (build 107), the gap to the next and
+          // the space at its top (build 121). What is absent is the usual figure.
+          await printer.printLabels(labels, Number(msg.copies) || 1, readLabelRoll(msg as { heightMm?: unknown; gapMm?: unknown; topMm?: unknown }));
           answer = { ok: true };
         } catch (err) {
           answer = { ok: false, error: err instanceof Error ? err.message : String(err) };

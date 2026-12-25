@@ -25,6 +25,9 @@ export type ReceiptLabels = {
   roundOff: string;
   total: string;
   paid: string;
+  /** How the money came (build 121). */
+  cash: string;
+  digital: string;
   balance: string;
   /** Build 117, the bill's payment rows: the day's lines added up, and what is left after Paid. */
   today: string;
@@ -62,6 +65,8 @@ export const EN_RECEIPT_LABELS: ReceiptLabels = {
   roundOff: 'Round off',
   total: 'TOTAL',
   paid: 'Paid',
+  cash: 'Cash',
+  digital: 'Digital',
   balance: 'Balance',
   today: "Today's total",
   left: 'Remaining balance',

@@ -42,7 +42,7 @@ export const RESTORE_WORD = 'RESTORE';
 
 const MAX_MONEY = 1_000_000;
 const MAX_QTY = 100_000;
-const MAX_PAID = 10_000_000;
+export const MAX_PAID = 10_000_000;
 
 function money(raw: string, what: string, example: string): Parsed {
   // A plain number first, and a typed sum second: two kilos at 44 can be entered as 44*2 rather
@@ -71,22 +71,6 @@ export function parseQty(raw: string): Parsed {
   if (n > MAX_QTY) return { ok: false, error: 'That quantity looks too large — check it.' };
   // Three decimals covers grams on a kilo scale and stops 1/3 turning into a recurring number.
   return { ok: true, value: Math.round(n * 1000) / 1000 };
-}
-
-/**
- * Cash taken. Blank means the whole total, which is the ordinary case at a kirana counter, so it
- * is a valid entry rather than a missing one. Zero is allowed: it means the bill goes on credit.
- */
-export function parsePaid(raw: string, total: number): Parsed {
-  if (raw.trim() === '') return { ok: true, value: round2(total) };
-  // Cash is counted out in notes, so it is natural to type it as one: 100+50+20.
-  const n = parseDecimal(raw) ?? evaluateAmount(raw);
-  if (n == null) {
-    return { ok: false, error: 'Enter the amount paid in digits, or leave it blank for paid in full.' };
-  }
-  if (n < 0) return { ok: false, error: 'The amount paid cannot be negative.' };
-  if (n > MAX_PAID) return { ok: false, error: 'That amount looks too large — check it.' };
-  return { ok: true, value: round2(n) };
 }
 
 export function parseQuietDays(raw: string): Parsed {

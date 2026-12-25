@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { historyView, loadedFrom, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
+import { historyView, howSaid, loadedFrom, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
 import { api } from '../lib/api';
 import { BillDialog } from '../components/BillDialog';
 import { PaymentDialog } from '../components/PaymentDialog';
@@ -42,6 +42,11 @@ export function HistoryPage() {
   };
 
   const t = shop.t;
+  /** "Cash", "Digital" or both: how a bill or a payment was paid (build 121). */
+  const howOf = (taken: number, digital?: number): string => {
+    const how = howSaid(taken, digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money);
+    return how ? ' · ' + how : '';
+  };
   // Money received with no bill, listed among the bills at the time it was received.
   const pays = usePages<Payment>({
     ask: (limit, skip) => api.listPayments(limit, skip), keyOf: (p) => p.id, again: [shop.bills, shop.dataVersion],
@@ -73,6 +78,12 @@ export function HistoryPage() {
         <div className="muted small">
           {shop.today.count === 1 ? t('hist.oneBill') : t('hist.nBills', { n: shop.today.count })}
         </div>
+        {/* What the drawer and the phone should each hold (build 121): bills and payments taken today. */}
+        {shop.today.cash != null ? (
+          <div className="muted small today-in">
+            {t('hist.moneyIn', { cash: money(shop.today.cash), digital: money(shop.today.digital ?? 0) })}
+          </div>
+        ) : null}
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, alignItems: 'center' }}>
@@ -139,7 +150,7 @@ export function HistoryPage() {
               <span className="grow">
                 <span style={{ display: 'block', fontWeight: 700 }}>{(pay.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')) + (pay.customerName ? ' · ' + pay.customerName : '')}</span>
                 <span className="muted small">
-                  {stamp(pay.at)}{pay.note ? ' · ' + pay.note : ''}{pay.cancelled ? ' · ' + t('pay.cancelled') : ''}
+                  {stamp(pay.at)}{howOf(pay.amount, pay.digital)}{pay.note ? ' · ' + pay.note : ''}{pay.cancelled ? ' · ' + t('pay.cancelled') : ''}
                 </span>
               </span>
               <span style={{ fontWeight: 700 }}>{pay.cancelled ? '—' : money(Math.abs(pay.amount))}</span>
@@ -151,7 +162,7 @@ export function HistoryPage() {
                 <span className="muted small">
                   {stamp(bill.at)} ·{' '}
                   {bill.lines.length === 1 ? t('hist.oneItem') : t('hist.nItems', { n: bill.lines.length })}
-                  {bill.cancelled ? ' · ' + t('hist.cancelled') : ''}
+                  {bill.cancelled ? ' · ' + t('hist.cancelled') : howOf(bill.paid, bill.digital)}
                 </span>
               </span>
               {/* A cancelled bill shows no amount: it is not money the shop took. */}

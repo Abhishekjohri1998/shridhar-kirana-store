@@ -6,8 +6,10 @@ export { normalisePhone };
 export type NewBill = {
   lines: BillLine[];
   customerId?: string;
-  /** Cash taken. Defaults to the whole total, i.e. a fully paid bill. */
+  /** Money taken, cash and digital together. Defaults to the whole total, i.e. a fully paid bill. */
   paid?: number;
+  /** How much of it was digital (build 121). Absent from an older app: nothing is recorded. */
+  digital?: number;
   showBalance?: boolean;
   /** Leave the item descriptions off the customer's copy. See Bill.hideNames. */
   hideNames?: boolean;
@@ -79,7 +81,7 @@ export type CustomerInput = {
   whatsapp?: string;
 };
 
-export type NewPayment = { amount: number; at?: string; note?: string; kind?: 'oldBalance' };
+export type NewPayment = { amount: number; digital?: number; at?: string; note?: string; kind?: 'oldBalance' };
 
 /** The stored contact fields of a customer, from whatever an input carried. */
 export function contactsOf(input: { phone: string; phones?: string[]; whatsapp?: string }):

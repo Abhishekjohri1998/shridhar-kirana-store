@@ -3,10 +3,11 @@ import {
   Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import { enterModal, exitModal } from '../lib/screenEdges';
+import { useScreenShowing } from '../lib/showing';
 import { C } from '../theme';
 
 export function Dialog({
-  visible, title, onClose, children, footer,
+  visible: wanted, title, onClose, children, footer,
 }: {
   visible: boolean;
   title: string;
@@ -14,6 +15,8 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  // Never over another screen, where it could not be seen or closed (see ScreenShowing).
+  const visible = useScreenShowing() && wanted;
   /*
    * Says so while it is up.
    *

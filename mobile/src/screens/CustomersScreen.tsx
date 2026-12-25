@@ -6,7 +6,7 @@ import {
   type CustomerShow, type CustomerSort, type CustomerView,
   checkCustomer, customerMatches, customerName, customerPhones, localInput, money, parseLocalInput,
   stamp, type Bill, type Customer, type Payment, whatsappNumber, customerTotal, customerTotals, type PaymentSlip,
-  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelMm,
+  balanceAsOf, balanceStep, parseBalance, buildCustomerCard, giftOf, giftYear, readLabelRoll, LABEL_GAP_MM, LABEL_TOP_MM, amountOf, howSaid, round2,
   daysAgo,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
@@ -22,6 +22,11 @@ import { useShop } from '../lib/useShop';
 import { usePrint } from '../lib/usePrint';
 import { C, R } from '../theme';
 import { CustomersIcon } from '../components/Icons';
+
+/** Where this device keeps the sticker roll's three sizes. */
+const ROLL_KEY = { height: 'shridhar.labelMm', gap: 'shridhar.labelGapMm', top: 'shridhar.labelTopMm' } as const;
+type RollBox = keyof typeof ROLL_KEY;
+const ROLL_BOXES: RollBox[] = ['height', 'gap', 'top'];
 
 /** Where this device keeps the Customers screen's filter and sort. */
 const VIEW_KEY = 'shridhar.customerView';
@@ -63,7 +68,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
    * Money received, or (build 105) "Update balance": `amount` is then what they owe in all on that
    * day, and the difference is recorded.
    */
-  const [pay, setPay] = useState<{ amount: string; when: string; note: string; error: string | null; set?: boolean } | null>(null);
+  const [pay, setPay] = useState<{ amount: string; digital: string; when: string; note: string; error: string | null; set?: boolean } | null>(null);
   const [paying, setPaying] = useState(false);
   /** A payment's slip (build 102): printed or shared, straight after it is taken or from the list. */
   const [slip, setSlip] = useState<{ payment: Payment; saved: boolean; done: string | null; error: string | null } | null>(null);
@@ -189,11 +194,16 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     }
   };
 
+  // Cash and digital each in their own box (build 121); together they are the payment.
+  const payCash = pay && !pay.set ? amountOf(pay.amount) : null;
+  const payDigital = pay && !pay.set ? amountOf(pay.digital) : null;
+  const paySum = payCash == null || payDigital == null ? null : round2(payCash + payDigital);
+
   const receive = async () => {
     if (!open || !pay) return;
     if (pay.set) { await updateBalance(); return; }
-    const amount = Number(pay.amount.replace(/[^\d.]/g, ''));
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const amount = paySum;
+    if (amount == null || amount <= 0) {
       setPay({ ...pay, error: t('pay.enterAmount') });
       return;
     }
@@ -204,7 +214,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
     }
     setPaying(true);
     try {
-      const taken = (await api.receivePayment(open.customer.id, { amount, at, note: pay.note.trim() })).payment;
+      const taken = (await api.receivePayment(open.customer.id, { amount, digital: payDigital ?? 0, at, note: pay.note.trim() })).payment;
       setPay(null);
       setOpen(await api.getCustomer(open.customer.id));
       // Money taken: its slip, ready to print or share for the customer standing there.
@@ -295,15 +305,20 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       setGiftBusy(false);
     }
   };
-  /** The sticker's height in mm, as typed (build 107): 25 is the shop's 1 inch label. Kept on the device. */
-  const [labelMm, setLabelMmState] = useState('25');
+  /** The roll of stickers in mm, as typed: height (build 107), gap and top (build 121). Kept on the device. */
+  const [rollText, setRollText] = useState({ height: '25', gap: String(LABEL_GAP_MM), top: String(LABEL_TOP_MM) });
   useEffect(() => {
-    void AsyncStorage.getItem('shridhar.labelMm').then((v) => { if (v) setLabelMmState(v); }).catch(() => undefined);
+    for (const k of ROLL_BOXES) {
+      void AsyncStorage.getItem(ROLL_KEY[k]).then((v) => { if (v) setRollText((r) => ({ ...r, [k]: v })); }).catch(() => undefined);
+    }
   }, []);
-  const setLabelMm = (v: string) => {
-    setLabelMmState(v);
-    void AsyncStorage.setItem('shridhar.labelMm', v).catch(() => undefined);
+  const typeRoll = (k: RollBox, v: string) => {
+    const clean = v.replace(/[^\d.]/g, '').slice(0, 5);
+    setRollText((r) => ({ ...r, [k]: clean }));
+    void AsyncStorage.setItem(ROLL_KEY[k], clean).catch(() => undefined);
   };
+  const rollLabel = { height: t('cs.labelMm'), gap: t('cs.labelGap'), top: t('cs.labelTop') };
+  const labelRoll = readLabelRoll({ heightMm: rollText.height, gapMm: rollText.gap, topMm: rollText.top });
   /** The customer's QR card (build 105), on show to print or share. */
   const [card, setCard] = useState<{ done: string | null; error: string | null } | null>(null);
   const cardDo = async (job: () => Promise<void>, failed: string, done?: string) => {
@@ -319,12 +334,16 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
   /** A payment's slip, with the open customer's balance as the book has it now. */
   const slipOf = (p: Payment): PaymentSlip => ({
     amount: p.amount,
+    ...(p.digital == null ? {} : { digital: p.digital }),
     at: p.at,
     note: p.note,
     customer: open ? { name: open.customer.name, nameKn: open.customer.nameKn, phone: open.customer.phone } : null,
     // The balance once it was paid, not as it is now: later bills and payments are taken back off.
     balance: open ? balanceAsOf(open.customer.balance, open.bills, open.payments ?? [], p.at) : null,
   });
+  /** "Cash", "Digital" or both with their amounts: how a payment or a bill was paid. */
+  const howWords = { cash: t('pay.cashWord'), digital: t('pay.digitalWord') };
+  const howOf = (taken: number, digital?: number): string => howSaid(taken, digital, howWords, money);
   /** "Old balance 11255 · balance after 4255" for the slip on screen. */
   const slipFigures = (p: Payment): string => {
     const after = slipOf(p).balance;
@@ -758,13 +777,13 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             <Button
               label={t('pay.receive')}
               tone="plain"
-              onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null })}
+              onPress={() => setPay({ amount: '', digital: '', when: localInput(), note: '', error: null })}
             />
             <View style={{ height: 6 }} />
             <Button
               label={t('pay.setAdd')}
               tone="plain"
-              onPress={() => setPay({ amount: '', when: localInput(), note: '', error: null, set: true })}
+              onPress={() => setPay({ amount: '', digital: '', when: localInput(), note: '', error: null, set: true })}
             />
             <View style={{ height: 6 }} />
             <Button label={'▦ ' + t('cs.qr')} tone="plain" onPress={() => setCard({ done: null, error: null })} />
@@ -790,6 +809,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
                   <Text style={{ color: C.ink }}>{p.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')}</Text>
                   <Text style={styles.small}>
                     {stamp(p.at)}
+                    {howOf(p.amount, p.digital) ? ' · ' + howOf(p.amount, p.digital) : ''}
                     {p.note ? ' · ' + p.note : ''}
                     {p.cancelled ? ' · ' + t('pay.cancelled') : ''}
                   </Text>
@@ -832,7 +852,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
       <BillDialog
         bill={bill}
         onClose={() => setBill(null)}
-        onOpenBill={onOpenBill}
+        // Edit bill goes to the Bill screen: the profile this bill was opened from closes with it.
+        onOpenBill={() => { setOpen(null); onOpenBill?.(); }}
         onCancelled={(cancelled) => {
           // Rewrite the row in the open customer's list, and reload their running figures --
           // cancelling took money back out of them.
@@ -867,11 +888,20 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             {pay.error ? <ErrorText>{pay.error}</ErrorText> : null}
             {pay.set ? <Text style={styles.small}>{t('pay.setHint')}</Text> : null}
             <Field
-              label={pay.set ? t('pay.setAmount') : t('pay.amount')}
+              label={pay.set ? t('pay.setAmount') : t('pay.cash')}
               value={pay.amount}
               keyboardType={pay.set ? 'numbers-and-punctuation' : 'decimal-pad'}
               onChangeText={(amount) => setPay((p) => (p ? { ...p, amount, error: null } : p))}
             />
+            {pay.set ? null : (
+              <Field
+                label={t('pay.digital')}
+                value={pay.digital}
+                keyboardType="decimal-pad"
+                onChangeText={(digital) => setPay((p) => (p ? { ...p, digital, error: null } : p))}
+              />
+            )}
+            {paySum ? <Notice>{t('pay.sum', { amount: money(paySum) })}</Notice> : null}
             {/* A calendar and a clock (build 105), not a box to type the date into. */}
             <DateTimeField
               label={t('pay.when')}
@@ -910,14 +940,14 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
               label={t('hist.share')}
               tone="plain"
               disabled={printer.busy}
-              onPress={() => { if (open) void cardDo(() => printer.shareCard(open.customer, shop.settings, readLabelMm(labelMm)), t('pay.couldNotShare')); }}
+              onPress={() => { if (open) void cardDo(() => printer.shareCard(open.customer, shop.settings, labelRoll), t('pay.couldNotShare')); }}
               style={{ flex: 1 }}
             />
             <Button
               label={printer.busy ? t('hist.printing') : t('cs.qrPrint')}
               disabled={printer.busy}
               onPress={() => {
-                if (open) void cardDo(() => printer.printCard(open.customer, shop.settings, readLabelMm(labelMm)), t('hist.couldNotPrint'), t('cs.qrPrinted'));
+                if (open) void cardDo(() => printer.printCard(open.customer, shop.settings, labelRoll), t('hist.couldNotPrint'), t('cs.qrPrinted'));
               }}
               style={{ flex: 1.3 }}
             />
@@ -930,14 +960,18 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             {card.error ? <ErrorText>{card.error}</ErrorText> : null}
             {card.done ? <Notice>{card.done}</Notice> : null}
             <View style={{ height: 8 }} />
-            <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, readLabelMm(labelMm))} width={300} />
+            <ReceiptView doc={buildCustomerCard(open.customer, shop.settings, labelRoll)} width={300} />
             <View style={{ height: 8 }} />
-            <Field
-              label={t('cs.labelMm')}
-              value={labelMm}
-              keyboardType="decimal-pad"
-              onChangeText={(v) => setLabelMm(v.replace(/[^\d.]/g, '').slice(0, 5))}
-            />
+            {ROLL_BOXES.map((k) => (
+              <Field
+                key={k}
+                label={rollLabel[k]}
+                value={rollText[k]}
+                keyboardType="decimal-pad"
+                onChangeText={(v) => typeRoll(k, v)}
+              />
+            ))}
+            <Text style={styles.small}>{t('cs.labelCreep')}</Text>
           </View>
         ) : null}
       </Dialog>
@@ -1009,6 +1043,7 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             <Text style={[styles.name, { fontSize: 26, marginTop: 6 }]}>{money(slip.payment.amount)}</Text>
             <Text style={styles.small}>
               {stamp(slip.payment.at)}
+              {howOf(slip.payment.amount, slip.payment.digital) ? ' · ' + howOf(slip.payment.amount, slip.payment.digital) : ''}
               {slip.payment.note ? ' · ' + slip.payment.note : ''}
             </Text>
             <Text style={styles.small}>

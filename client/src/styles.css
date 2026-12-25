@@ -456,10 +456,14 @@ button, input, select, textarea {
 
 .slip-pane {
   display: flex;
+  /* A message (saved, an error, a scan) stands above the lines, never in a column beside them. */
+  flex-direction: column;
   padding: var(--pad);
   min-height: 0;
   overflow: hidden;
 }
+.slip-pane > * { width: 100%; flex-shrink: 0; }
+.slip-pane > .slip { flex: 1 1 0; }
 
 /* The card is the fixed thing; only its rows scroll, so the column names stay above the column
    they name however far down the slip you are. Sticky was the obvious alternative and does not
@@ -2013,6 +2017,13 @@ select.input {
 .sum-line.strong .sum-name { font-weight: 800; }
 .sum-fig { grid-column: 6; text-align: right; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; padding: 0 10px; }
 .sum-edit { grid-column: 7; padding: 4px; font-size: 1.1rem; }
+.sum-full { margin-left: 10px; padding: 4px 12px; font-size: 0.85rem; }
+.tick-count {
+  float: left; margin-left: 2px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--card, #fff); color: var(--ink-900); font-size: 0.86rem; font-weight: 800; letter-spacing: 0;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.tick-count.all { color: var(--brand-700, #1d5c3a); border-color: var(--brand-600); background: var(--brand-wash); }
 .sum-edit.on { background: var(--brand-wash); border-color: var(--brand-600); }
 .sum-grand { color: var(--brand-700, #1d5c3a); }
 .sum-left { color: var(--danger, #b3261e); }

@@ -34,3 +34,4 @@ export * from './billPdf';
 export * from './balance';
 export * from './qr';
 export * from './pages';
+export * from './pay';

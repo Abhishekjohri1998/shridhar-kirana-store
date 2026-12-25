@@ -11,7 +11,7 @@ import {
   looksLikeSum,
   money,
   pageFlip,
-  parsePaid,
+  readPay, typePay, payInFull, type PayBox,
   parsePrice,
   round2,
   roundedLineAmount, roundLines,
@@ -537,7 +537,6 @@ export function BillPage() {
     if (!lastIsBlank) shop.addBlankLine();
   }, [shop]);
 
-  const paid = shop.paidInput;
   const showBalance = shop.printBalance;
   /*
    * What the customer owed walking in. Editing a saved bill, that is what they owed before that
@@ -550,10 +549,12 @@ export function BillPage() {
   const advance = shop.customer && !shop.quotationMode ? advanceFor(walkIn, shop.cartTotal) : 0;
   const toPay = round2(shop.cartTotal - advance);
   // A regular customer's bill goes on their balance unless something is typed (build 105): blank is
-  // nothing paid. Walk-in bills (no box) stay paid in full.
-  const paidCheck = parsePaid(paid, shop.customer && !shop.quotationMode ? 0 : toPay);
-  const paidValid = paidCheck.ok;
-  const paidAmount = paidCheck.ok ? paidCheck.value : toPay;
+  // nothing paid. A walk-in pays in full. Either way, how much of it was digital (build 121).
+  const isRegular = shop.customer != null && !shop.quotationMode;
+  const due = isRegular ? round2(walkIn + shop.cartTotal) : toPay;
+  const payHeld = { paidInput: shop.paidInput, digitalInput: shop.digitalInput };
+  const pay = readPay(payHeld, due, isRegular);
+  const paidAmount = pay.paid;
   // Deliberately unchanged: customer.balance + cartTotal is already carried + today, so this is
   // (carried + today) - paid. Rewriting it in terms of grandTotal would count the old balance
   // twice.
@@ -567,17 +568,27 @@ export function BillPage() {
    */
   const sumGrand = round2(shop.cartTotal + Math.max(walkIn, 0) - advance);
   const [sumEdit, setSumEdit] = useState(false);
-  const [leftText, setLeftText] = useState<string | null>(null);
-  const [leftBad, setLeftBad] = useState(false);
-  useEffect(() => { setSumEdit(false); setLeftText(null); setLeftBad(false); }, [shop.activeDraftId]);
-  const onLeftTyped = (v: string) => {
-    setLeftText(v);
-    const n = Number(v.replace(/[₹,\s]/g, ''));
-    if (v.trim() === '' || !Number.isFinite(n)) { setLeftBad(false); return; }
-    // Remaining = what they owed + today - paid, so paid is the rest.
-    const p = round2(walkIn + shop.cartTotal - n);
-    setLeftBad(p < 0);
-    if (p >= 0) shop.setPaidInput(String(p));
+  /** The payment box being typed in: its text as typed, and what the boxes held before it. */
+  const [payText, setPayText] = useState<{ box: PayBox; text: string; bad: boolean; from: typeof payHeld } | null>(null);
+  // Another bill, another customer, or this one saved and cleared (the only tab keeps its id): start again.
+  const anyLine = shop.cart.some(lineHasSomething);
+  useEffect(() => { setSumEdit(false); setPayText(null); }, [shop.activeDraftId, shop.customer?.id, anyLine]);
+  /** Leaving a box: the figure as it stands, unless what was typed is no amount; that stays, in red, until it is put right. */
+  const onPayLeft = (box: PayBox) => setPayText((p) => (p?.box === box && !p.bad ? null : p));
+  // Cash, Digital and Remaining change one another (build 121): typePay has the rules. Remaining
+  // typed as 0 is the rest paid in cash.
+  const onPayTyped = (box: PayBox, text: string) => {
+    const from = payText?.box === box ? payText.from : payHeld;
+    const next = typePay(box, text, from, due, isRegular);
+    setPayText({ box, text, bad: next == null && text.trim() !== '', from });
+    if (next) shop.setPay(next);
+  };
+  const onPayFull = (box: 'cash' | 'digital') => { setPayText(null); shop.setPay(payInFull(box, due, isRegular)); };
+  const payShown = (box: PayBox): string => {
+    if (payText?.box === box) return payText.text;
+    if (box === 'left') return String(pay.left);
+    const n = box === 'cash' ? pay.cash : pay.digital;
+    return n === 0 ? '' : String(n);
   };
 
   /*
@@ -606,7 +617,8 @@ export function BillPage() {
   // description and no price yet is still a line the shopkeeper has started.
   const written = shop.cart.filter(lineHasSomething);
   /** Every started line is ticked, so the control offers to undo rather than redo. */
-  const allGiven = written.length > 0 && written.every((l) => l.given === true);
+  const givenCount = written.filter((l) => l.given === true).length;
+  const allGiven = written.length > 0 && givenCount === written.length;
   const hasSomething = written.length > 0;
 
   const onPrice = (index: number, key: string, text: string) => {
@@ -688,7 +700,8 @@ export function BillPage() {
     // Each line on the rounding step, as the server will save it.
     lines: roundLines(written, shop.settings.roundTo ?? 0),
     total: shop.cartTotal,
-    paid: paidValid ? paidAmount : shop.cartTotal,
+    paid: paidAmount,
+    ...(shop.quotationMode ? {} : { digital: pay.digital }),
     balance: balanceAfter,
     // What they owed walking in. `balanceAfter` above is already this plus today's lines less
     // what is paid, so the preview and the printed slip cannot disagree on any figure.
@@ -743,8 +756,9 @@ export function BillPage() {
    */
   const commitCurrentBill = async (): Promise<Bill | null> => {
     setError(null);
-    if (!paidCheck.ok) {
-      setError(paidCheck.error);
+    // Only what is really an amount: a box left half typed says so rather than saving the figure before it.
+    if (!shop.quotationMode && (payText?.bad || !pay.ok)) {
+      setError(t('sum.bad'));
       return null;
     }
     const attached = await attachTypedCustomer();
@@ -753,6 +767,7 @@ export function BillPage() {
     try {
       bill = await shop.commitBill({
         paid: paidAmount,
+        ...(shop.quotationMode ? {} : { digital: pay.digital }),
         showBalance,
         ...(attached.customer ? { customer: attached.customer } : {}),
       });
@@ -1094,7 +1109,16 @@ export function BillPage() {
                 onChange={() => shop.setAllGiven(!allGiven)}
               />
             ) : null}
-            <span className="slip-head-desc">{t('bill.item')}</span>
+            <span className="slip-head-desc">
+              {/* How many are ticked, in the corner beside the tick box (the shop's asking, build 121). */}
+              {written.length > 0 ? (
+                <span className={'tick-count' + (allGiven ? ' all' : '')} aria-label={t('bill.ticked', { n: givenCount, of: written.length })}
+                  title={t('bill.ticked', { n: givenCount, of: written.length })}>
+                  {givenCount} / {written.length}
+                </span>
+              ) : null}
+              {t('bill.item')}
+            </span>
             <span className="slip-head-price">{t('bill.price')}</span>
           </div>
 
@@ -1469,12 +1493,15 @@ export function BillPage() {
                 </li>
               );
             })}
-            {shop.customer && !shop.quotationMode && shop.cart.some(lineHasSomething) ? (
+            {!shop.quotationMode && shop.cart.some(lineHasSomething) ? (
               /* The payment details as rows of the list itself (build 117), figures under PRICE;
-                 after the blank line, so the line being written never moves. */
+                 after the blank line, so the line being written never moves. A walk-in bill is paid
+                 in full, so only how it was paid is asked (build 121). */
               <li className="slip-sum" aria-label={t('sum.grand')}>
-                <div className="sum-line"><span className="sum-name">{t('sum.today')}</span><strong className="sum-fig">{money(shop.cartTotal)}</strong></div>
-                {walkIn > 0 ? (
+                {isRegular ? (
+                  <div className="sum-line"><span className="sum-name">{t('sum.today')}</span><strong className="sum-fig">{money(shop.cartTotal)}</strong></div>
+                ) : null}
+                {isRegular && walkIn > 0 ? (
                   <div className="sum-line">
                     <span className="sum-name">{t('sum.old') + (shop.customerBalanceAt ? ' · ' + dateStamp(shop.customerBalanceAt) : '')}</span>
                     <strong className="sum-fig">{money(walkIn)}</strong>
@@ -1484,35 +1511,48 @@ export function BillPage() {
                   <div className="sum-line"><span className="sum-name">{t('sum.advance')}</span><strong className="sum-fig">-{money(advance)}</strong></div>
                 ) : null}
                 <div className="sum-line strong"><span className="sum-name">{t('sum.grand')}</span><strong className="sum-fig sum-grand">{money(sumGrand)}</strong></div>
-                <div className="sum-line">
-                  <span className="sum-name">
-                    {t('sum.paid')}
-                    {/* Cash is counted out in notes, so it can be typed as one: 100+50+20. */}
-                    {sumEdit && looksLikeSum(paid) && evaluateAmount(paid) != null ? (
-                      <span className="calc-result">= {money(evaluateAmount(paid) as number)}</span>
+                {([['cash', t('sum.cash')], ['digital', t('sum.digital')]] as const).map(([box, name]) => (
+                  <div className="sum-line" key={box}>
+                    <span className="sum-name">
+                      {name}
+                      {/* Cash is counted out in notes, so it can be typed as one: 100+50+20. */}
+                      {payText?.box === box && looksLikeSum(payText.text) && evaluateAmount(payText.text) != null ? (
+                        <span className="calc-result">= {money(evaluateAmount(payText.text) as number)}</span>
+                      ) : null}
+                      {sumEdit ? (
+                        <button type="button" className="btn plain sum-full" onClick={() => onPayFull(box)}
+                          aria-label={name + ': ' + t('sum.full')}>
+                          {t('sum.full')}
+                        </button>
+                      ) : null}
+                    </span>
+                    {sumEdit ? (
+                      <input className={'input sum-input sum-fig' + (payText?.box === box && payText.bad ? ' bad' : '')} inputMode="decimal"
+                        aria-label={name} value={payShown(box)} placeholder="0"
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => onPayTyped(box, e.target.value)} onBlur={() => onPayLeft(box)} />
+                    ) : <strong className="sum-fig">{money(box === 'cash' ? pay.cash : pay.digital)}</strong>}
+                    {box === 'cash' ? (
+                      <button type="button" className={'btn plain sum-edit' + (sumEdit ? ' on' : '')} aria-pressed={sumEdit}
+                        aria-label={sumEdit ? t('sum.done') : t('sum.edit')} title={sumEdit ? t('sum.done') : t('sum.edit')}
+                        onClick={() => { setSumEdit(!sumEdit); setPayText(null); }}>
+                        {sumEdit ? '✓' : '✏️'}
+                      </button>
                     ) : null}
-                  </span>
-                  {sumEdit ? (
-                    <input className="input sum-input sum-fig" inputMode="decimal" aria-label={t('sum.paid')} value={paid} placeholder="0"
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => { setLeftText(null); shop.setPaidInput(e.target.value); }} />
-                  ) : <strong className="sum-fig">{paidValid ? money(paidAmount) : '—'}</strong>}
-                  <button type="button" className={'btn plain sum-edit' + (sumEdit ? ' on' : '')} aria-pressed={sumEdit}
-                    aria-label={sumEdit ? t('sum.done') : t('sum.edit')} title={sumEdit ? t('sum.done') : t('sum.edit')}
-                    onClick={() => { setSumEdit(!sumEdit); setLeftText(null); }}>
-                    {sumEdit ? '✓' : '✏️'}
-                  </button>
-                </div>
-                <div className="sum-line strong">
-                  <span className="sum-name">{t('sum.left')}</span>
-                  {sumEdit ? (
-                    <input className={'input sum-input sum-fig' + (leftBad ? ' bad' : '')} inputMode="decimal" aria-label={t('sum.left')}
-                      value={leftText ?? (paidValid ? String(balanceAfter) : '')}
-                      title={leftBad ? t('sum.tooMuch') : undefined}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => onLeftTyped(e.target.value)} onBlur={() => setLeftText(null)} />
-                  ) : <strong className="sum-fig sum-left">{paidValid ? money(balanceAfter) : '—'}</strong>}
-                </div>
+                  </div>
+                ))}
+                {isRegular ? (
+                  <div className="sum-line strong">
+                    <span className="sum-name">{t('sum.left')}</span>
+                    {sumEdit ? (
+                      <input className={'input sum-input sum-fig' + (payText?.box === 'left' && payText.bad ? ' bad' : '')} inputMode="decimal" aria-label={t('sum.left')}
+                        value={payShown('left')}
+                        title={payText?.box === 'left' && payText.bad ? t('sum.tooMuch') : undefined}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => onPayTyped('left', e.target.value)} onBlur={() => onPayLeft('left')} />
+                    ) : <strong className="sum-fig sum-left">{money(balanceAfter)}</strong>}
+                  </div>
+                ) : null}
               </li>
             ) : null}
           </ol>

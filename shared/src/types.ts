@@ -127,8 +127,10 @@ export type Bill = {
   customer?: BillCustomer;
   lines: BillLine[];
   total: number;
-  /** Cash taken for this bill. Equal to the total on a fully paid bill. */
+  /** Money taken for this bill, cash and digital together. The total on a fully paid bill. */
   paid: number;
+  /** How much of `paid` came by UPI or card (build 121); the rest is cash. Absent: nobody was asked. */
+  digital?: number;
   /** What the customer still owes across every bill, as of this one. */
   balance: number;
   /**
@@ -444,6 +446,8 @@ export type Payment = {
   id: string;
   customerId: string;
   amount: number;
+  /** How much of `amount` came by UPI or card (build 121); the rest is cash. Absent: not asked. */
+  digital?: number;
   /** When the money was received (ISO). The shop may enter one from earlier in the day. */
   at: string;
   note: string;
@@ -468,7 +472,12 @@ export type Payment = {
 export type PersonRole = 'admin' | 'worker' | 'godown';
 export type Person = { role: PersonRole; name: string };
 
-export type TodaySummary = { count: number; total: number };
+/**
+ * The day so far: how many bills, what they came to, and the money that came in (build 121), on
+ * bills and as payments, cash apart from digital. Money nobody said how counts as cash. The last
+ * two are absent from a server older than that.
+ */
+export type TodaySummary = { count: number; total: number; cash?: number; digital?: number };
 
 /*
  * The stock app's answers, as the billing server passes them through.

@@ -290,7 +290,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   const note = (bill.note ?? '').trim();
   const noteLines = note ? pdfWrap(labels.note + ': ' + note, 10, RIGHT - M, 6) : [];
   const totalsH = 12 + (roundOff !== 0 ? 22 : 0) + 30
-    + (bill.showBalance ? 21 + (pay.old ? 21 : 0) + (pay.advance ? 21 : 0) + 44 : 0)
+    + (bill.showBalance ? 21 + (pay.old ? 21 : 0) + (pay.advance ? 21 : 0) + pay.split.length * 19 + 44 : 0)
     + (noteLines.length ? noteLines.length * 13 + 8 : 0) + 30;
   if (y + totalsH > bottom) newPage(false);
   y += 12;
@@ -312,6 +312,7 @@ export function billPdfPages(bill: Bill, settings: Settings, labels: ReceiptLabe
   kv(pay.total.left, pay.total.right, 18, true);
   if (bill.showBalance) {
     kv(pay.paid.left, pay.paid.right, 14);
+    for (const r of pay.split) kv(r.left, r.right, 12);
     kv(pay.left.left, pay.left.right, 15, true);
   }
   if (noteLines.length) {

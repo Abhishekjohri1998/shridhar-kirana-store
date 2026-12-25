@@ -10,7 +10,7 @@
  *
  *   node scripts/restoretest.js
  */
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,6 +20,7 @@ const jwt = require(path.join(ROOT, 'node_modules', 'jsonwebtoken'));
 const PIN = '9137';
 const RESET_PW = 'restore-me-9137';
 const SECRET = 'restoretest-secret';
+const run = require('node:util').promisify(execFile);
 const PORT = 5900 + Math.floor(Math.random() * 300);
 const DATA = path.join(os.tmpdir(), 'shridhar-restoretest-' + Date.now().toString(36));
 
@@ -233,12 +234,14 @@ async function main() {
     eq('another shop\'s backup is refused', foreign.status, 409);
     check('naming both shops', /Other Shop/.test(String(foreign.body && foreign.body.error)), JSON.stringify(foreign.body));
     // Build 120: the shop took its name off its bills. Its own backup is still known, another's is not.
-    const known = JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e',
+    // Never execFileSync while the server is up: it stops this process too, and on a busy computer that is
+    // longer than the 5 s the server keeps an idle connection, so the next request went to a closed one.
+    const known = JSON.parse((await run(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e',
       "const { sameShop } = require('" + path.join(ROOT, 'server', 'src').replace(/\\/g, '/') + "/backup.ts');"
         + " const mine = { shopName: '', shopNameWas: 'Restore Test Stores', shopNameKn: '', gstin: '' };"
         + " console.log(JSON.stringify([sameShop(mine, { shopName: 'Restore Test Stores' }), sameShop({ shopName: 'Restore Test Stores' }, mine), sameShop(mine, mine),"
         + " sameShop(mine, { shopName: 'Other Shop' }), sameShop({ shopName: '' }, { shopName: '' }), sameShop(mine, { shopName: '' })])); process.exit(0);",
-    ], { cwd: path.join(ROOT, 'server'), encoding: 'utf8' }).trim().split('\n').pop());
+    ], { cwd: path.join(ROOT, 'server'), encoding: 'utf8' })).stdout.trim().split('\n').pop());
     eq('a shop that emptied its name still knows its own backup', known.slice(0, 3).join(), 'true,true,true');
     eq("and not another shop's, nor one with no name at all", known.slice(3).join(), 'false,false,false');
     eq('still no bills', (await call('/bills')).body.length, 0);

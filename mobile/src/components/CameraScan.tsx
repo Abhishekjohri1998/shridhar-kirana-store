@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeType } from 'expo-camera';
 import { unitTone, type MsgKey } from '@shridhar/shared';
+import { useScreenShowing } from '../lib/showing';
 import { C, R } from '../theme';
 
 /*
@@ -19,7 +20,7 @@ const SAME_CODE_MS = 2500;
 type Translate = (key: MsgKey, vars?: Record<string, string | number>) => string;
 
 export function CameraScan({
-  visible, onCode, onClose, note, onQty, units, unit, onUnit, t,
+  visible: wanted, onCode, onClose, note, onQty, units, unit, onUnit, t,
 }: {
   visible: boolean;
   onCode: (code: string) => void;
@@ -34,6 +35,7 @@ export function CameraScan({
   onUnit?: (key: string, code: string) => void;
   t: Translate;
 }) {
+  const visible = useScreenShowing() && wanted;
   /*
    * Build 115: one code at a time. After a read the camera stops reading until Next, so a second
    * packet in the frame while the shopkeeper sets the quantity is not counted as well.

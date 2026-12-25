@@ -1,6 +1,6 @@
 import mongoose, { Schema, type Model } from 'mongoose';
 import {
-  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, customerMatches, itemNameKey, lastPriceOf, round2, roundToStep,
+  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, customerMatches, itemNameKey, lastPriceOf, digitalPart, moneyIn, round2, roundToStep,
   type Bill, type BillLine, type Customer, type Ink, type Payment, type Quotation, type Settings, type TodaySummary,
   type CustomerGift,
 } from '@shridhar/shared';
@@ -96,6 +96,8 @@ const billSchema = new Schema<Bill>(
     lines: { type: [lineSchema], required: true },
     total: { type: Number, required: true },
     paid: { type: Number, required: true },
+    // How much of `paid` was digital (build 121). Optional, no default: absent means nobody said.
+    digital: { type: Number, required: false },
     balance: { type: Number, required: true },
     // Optional, and no `required: true` with a default -- that pairing on the line names is what
     // made every print return 500, and schematest exists because of it.
@@ -208,6 +210,7 @@ const paymentSchema = new Schema<Payment>(
     id: { type: String, required: true, unique: true, index: true },
     customerId: { type: String, required: true, index: true },
     amount: { type: Number, required: true },
+    digital: { type: Number, required: false },
     at: { type: String, required: true },
     note: { type: String, required: false, default: '' },
     createdAt: { type: String, required: true },
@@ -477,7 +480,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return lastPriceOf({ ...ask, customerId: undefined }, await newest(base));
     },
 
-    async createBill({ lines, customerId, paid, showBalance, hideNames, note, roundTo, draftId, clientId }) {
+    async createBill({ lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, draftId, clientId }) {
       // A save already on file is answered with that bill, before any money moves.
       if (clientId && (await Bills.exists({ clientId }))) throw new DuplicateClientId(clientId);
       const exact = billTotal(lines);
@@ -556,6 +559,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         lines,
         total,
         paid: takings,
+        ...(digital == null ? {} : { digital: digitalPart(takings, digital) }),
         balance,
         previousBalance,
         previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
@@ -599,7 +603,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return bill;
     },
 
-    async editBill(no, { lines, customerId, paid, showBalance, hideNames, note, roundTo, at }) {
+    async editBill(no, { lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, at }) {
       const doc = await Bills.findOne({ no }).lean();
       if (!doc) return 'missing';
       const bill = strip(doc as unknown as Bill);
@@ -626,8 +630,11 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         previousBalanceAt = customerId ? await lastSeen(customerId, no) : null;
       }
 
+      // An older app sends no split: the one the bill has stays, within what is now paid.
+      const split = digital ?? bill.digital;
       const set: Record<string, unknown> = {
         lines, total, paid: takings,
+        ...(split == null ? {} : { digital: digitalPart(takings, split) }),
         balance: fresh ? round2(previousBalance + total - takings) : round2(total - takings),
         previousBalance,
         previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
@@ -881,15 +888,15 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       const { start, end } = dayBounds();
       // A cancelled bill is not a sale. `at` is still its own date, so it would otherwise keep
       // counting towards the day it was written.
-      const docs = await Bills.find({
-        at: { $gte: start.toISOString(), $lt: end.toISOString() },
-        cancelled: { $ne: true },
-      })
-        .select({ total: 1 })
-        .lean();
+      const today = { at: { $gte: start.toISOString(), $lt: end.toISOString() }, cancelled: { $ne: true } };
+      const [docs, payments] = await Promise.all([
+        Bills.find(today).select({ total: 1, paid: 1, digital: 1 }).lean(),
+        Payments.find(today).select({ amount: 1, digital: 1, kind: 1 }).lean(),
+      ]);
       return {
         count: docs.length,
         total: round2(docs.reduce((s, d) => s + (d as unknown as Bill).total, 0)),
+        ...moneyIn(docs as unknown as Bill[], payments as unknown as Payment[]),
       };
     },
 
@@ -1001,10 +1008,11 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return res.deletedCount > 0;
     },
 
-    async createPayment(customerId, { amount, at, note, kind }) {
+    async createPayment(customerId, { amount, digital, at, note, kind }) {
       const now = new Date().toISOString();
       const payment: Payment = {
         id: makePaymentId(), customerId, amount: round2(amount),
+        ...(digital == null ? {} : { digital: digitalPart(round2(amount), digital) }),
         at: at ?? now, note: note ?? '', createdAt: now, cancelled: false, cancelledAt: null,
         ...(kind ? { kind } : {}),
       };

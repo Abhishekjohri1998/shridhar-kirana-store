@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { createPortal } from 'react-dom';
 import {
   billPdfName, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paperProfile, paymentSlipName, printSpeedOf,
-  type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
+  type Bill, type LabelRoll, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
 import { ReceiptView } from '../components/ReceiptView';
 import {
@@ -38,9 +38,9 @@ type PrintApi = {
   /** The payment slip's picture to the share sheet, or saved where there is none. */
   sharePayment: (slip: PaymentSlip, settings: Settings) => Promise<void>;
   /** A customer's QR card (build 105) on the receipt printer. */
-  printCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
+  printCard: (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => Promise<void>;
   /** The customer's QR card as a picture, to share. */
-  shareCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
+  shareCard: (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => Promise<void>;
 };
 
 /** Who a QR card is for. */
@@ -115,7 +115,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 
   const printCard = useCallback(
-    (customer: CardCustomer, settings: Settings, heightMm?: number) => printDoc(buildCustomerCard(customer, settings, heightMm), settings),
+    (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => printDoc(buildCustomerCard(customer, settings, roll), settings),
     [printDoc],
   );
 
@@ -143,8 +143,8 @@ export function PrintProvider({ children }: { children: ReactNode }) {
     [],
   );
   const shareCard = useCallback(
-    (customer: CardCustomer, settings: Settings, heightMm?: number) =>
-      sharePicture(buildCustomerCard(customer, settings, heightMm), customerCardName(customer), shop.t('cs.qr')),
+    (customer: CardCustomer, settings: Settings, roll?: LabelRoll) =>
+      sharePicture(buildCustomerCard(customer, settings, roll), customerCardName(customer), shop.t('cs.qr')),
     [sharePicture, shop],
   );
 

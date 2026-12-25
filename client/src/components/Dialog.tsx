@@ -16,16 +16,24 @@ export function Dialog({
   footer?: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
 
+  /*
+   * Once, as it opens (build 121). This used to run again whenever `onClose` was a new function, which
+   * is every time the page redraws -- so after each key typed in a dialog the cursor was taken out of
+   * the box, and an amount or a name could only be typed one key at a time.
+   */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') close.current();
     };
     document.addEventListener('keydown', onKey);
-    // Move focus in, so a keyboard or screen-reader user is not left behind on the page below.
-    panel.current?.focus();
+    // Move focus in, so a keyboard or screen-reader user is not left behind on the page below. A box
+    // that asked for the cursor itself (autoFocus) keeps it.
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="backdrop" onMouseDown={onClose}>

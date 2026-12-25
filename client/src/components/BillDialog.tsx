@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { billAsText, stamp, historyViewSettings, receiptStyleOf, buildReceipt, hiddenLinesText, shopNameOnPaper, whatsappNumber, type Bill } from '@shridhar/shared';
+import { billAsText, howSaid, money, stamp, historyViewSettings, receiptStyleOf, buildReceipt, hiddenLinesText, shopNameOnPaper, whatsappNumber, type Bill } from '@shridhar/shared';
 import { api as billingApi } from '../lib/api';
 import { Dialog } from './Dialog';
 import { ReceiptView } from './ReceiptView';
@@ -156,6 +156,7 @@ export function BillDialog({
     }
   };
 
+  const how = howSaid(bill.paid, bill.digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money);
   const footer = asking ? (
     <>
       <button className="btn plain" disabled={busy} onClick={() => setAsking(null)}>
@@ -209,6 +210,7 @@ export function BillDialog({
       {/* Said before the receipt, not after it: this is the thing that changes what follows. */}
       {bill.cancelled ? <p className="notice">{t('hist.cancelled')}</p> : null}
       {bill.editedAt ? <p className="muted small">{t('hist.edited')} · {stamp(bill.editedAt)}</p> : null}
+      {how ? <p className="muted small">{t('hist.paidHow', { how })}</p> : null}
       {asking === 'cancel' ? <p className="notice">{t('hist.cancelNote')}</p> : null}
       {asking === 'delete' ? (
         <p className="notice">

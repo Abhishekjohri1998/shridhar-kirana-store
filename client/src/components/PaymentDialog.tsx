@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  backTo, balanceAsOf, customerName, money, paymentAsText, shopNameOnPaper, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
+  backTo, balanceAsOf, customerName, howSaid, money, paymentAsText, shopNameOnPaper, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
 } from '@shridhar/shared';
 import { Dialog } from './Dialog';
 import { api } from '../lib/api';
@@ -38,6 +38,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment; onClose:
 
   const slip: PaymentSlip | null = who ? {
     amount: payment.amount,
+    ...(payment.digital == null ? {} : { digital: payment.digital }),
     at: payment.at,
     note: payment.note,
     customer: { name: who.customer.name, nameKn: who.customer.nameKn, phone: who.customer.phone },
@@ -54,6 +55,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment; onClose:
     }
   };
   const isOld = payment.kind === 'oldBalance';
+  const how = howSaid(payment.amount, payment.digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money);
   const say = (n: number) => (n < 0 ? t('pay.advanceAmt', { amount: money(-n) }) : money(n));
 
   return (
@@ -90,7 +92,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment; onClose:
       <p className="muted" style={{ margin: 0, fontWeight: 700 }}>{isOld ? t('pay.oldRow') : t('pay.row')}</p>
       <p style={{ margin: '4px 0', fontSize: 28, fontWeight: 800 }}>{money(Math.abs(payment.amount))}</p>
       <p className="muted small" style={{ margin: 0 }}>
-        {stamp(payment.at)}{payment.note ? ' · ' + payment.note : ''}{payment.cancelled ? ' · ' + t('pay.cancelled') : ''}
+        {stamp(payment.at)}{how ? ' · ' + how : ''}{payment.note ? ' · ' + payment.note : ''}{payment.cancelled ? ' · ' + t('pay.cancelled') : ''}
       </p>
       {who && !isOld ? (
         <p className="muted small">{t('pay.oldThenNew', { before: say(Math.round((who.balance + payment.amount) * 100) / 100), after: say(who.balance) })}</p>

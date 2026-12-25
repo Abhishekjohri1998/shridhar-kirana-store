@@ -404,7 +404,7 @@ function steady() {
   check('found by name: the library has no annotation to find it by', kt.includes('ctx.getNativeModule("RNBluetoothClassic") as? RNBluetoothClassicModule'));
   check('and given up on after a while', /printClock\.postDelayed\(late, timeoutMs\.toLong\(\)\)/.test(kt) && kt.includes('promise.reject("PRINT_TIMEOUT"'));
   const app = rd('mobile/App.tsx');
-  check('hidden tabs are not redrawn for every key', ['customers', 'history', 'settings'].every((k) => app.includes("<StillTab active={tab === '" + k + "'}>"))
+  check('hidden tabs are not redrawn for every key', ['customers', 'history', 'settings'].every((k) => app.includes("<StillTab active={tab === '" + k + "'} front={app === 'billing'}>"))
     && ['CustomersScreen', 'HistoryScreen', 'SettingsScreen'].every((s) => app.includes('= memo(' + s + ')')));
   const pad = rd('mobile/src/components/InkPad.tsx');
   check('nor every written line', /export const InkPad = memo\(InkPadBase, sameStrip\)/.test(pad));
@@ -620,12 +620,10 @@ function build105() {
   // Paid 0 for a customer; walk-in stays in full.
   for (const [app, file] of [['tablet', 'mobile/src/screens/BillScreen.tsx'], ['web', 'client/src/pages/BillPage.tsx']]) {
     const src = rd(file);
-    check(app + ': a customer\'s blank Paid box is 0', src.includes('parsePaid(paid, shop.customer && !shop.quotationMode ? 0 : toPay)'));
     check(app + ': the calculator is the bill\'s, not the device\'s', src.includes('const calcOn = shop.calcOn;') && !src.includes('CALC_BILL_KEY'));
     check(app + ': the keypad\'s item is kept in sight', src.includes('calcFollow.current = id;'));
     check(app + ': a customer\'s QR card scanned puts them on the bill', src.includes('customerIdFromScan(code)') && src.includes('shop.setCustomer(got.customer)'));
   }
-  eq('blank is 0 against 0', shared.parsePaid('', 0), { ok: true, value: 0 });
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     check(f + ': editing a customer\'s bill keeps its paid figure', rd(f).includes('const inFull = !who && '));
   }
@@ -647,17 +645,17 @@ function build105() {
   const qrRow = card.rows.find((r) => r.t === 'qr');
   check('the card carries the code', qrRow && qrRow.bits.join('') === bits.join(''));
   // Build 107: a 2 x 1 inch sticker -- the code, the name and the number, nothing else.
-  eq('the label is one inch tall, then 1 mm of gap (build 113)', card.height, 208);
+  eq('the label is one inch tall, then 3 mm of gap (builds 113, 121)', card.height, 224);
   check('the code fits its height', qrRow && (qrRow.bits.length + 2 * qrRow.quiet) * qrRow.dot <= 200, qrRow && String(qrRow.dot));
   eq('beside it: the name and the phone', qrRow && qrRow.side.map((s) => s.text), ['Ramesh', '9886012345']);
   check('no shop name, no footer', card.rows.every((r) => r.t === 'space' || r.t === 'qr'));
-  eq('a taller sticker when asked, gap included', shared.buildCustomerCard({ id: 'p9', name: 'R' }, { paper: '58mm' }, 40).height, 328);
+  eq('a taller sticker when asked, gap included', shared.buildCustomerCard({ id: 'p9', name: 'R' }, { paper: '58mm' }, { heightMm: 40 }).height, 344);
   eq('a silly height is the usual inch', shared.labelDots('abc'), 200);
-  const bl = shared.buildBarcodeLabel({ code: '8901725010218', modules: '101'.repeat(31) + '10', title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, 25);
+  const bl = shared.buildBarcodeLabel({ code: '8901725010218', modules: '101'.repeat(31) + '10', title: 'Players', price: 'Max price Rs 110 / Packet' }, { paper: '58mm' }, { heightMm: 25 });
   eq('a barcode label: name, price, bars, digits', bl.rows.map((r) => (r.t === 'center' ? r.text : r.t)), ['space', 'Players', 'Max price Rs 110 / Packet', 'bars', '8901725010218']);
-  eq('one inch tall too, then the gap', bl.height, 208);
-  eq('the gap is 1 mm', shared.LABEL_GAP_MM, 1);
-  check('the bars take what the words leave', bl.rows[3].h === 200 - 2 - 30 - 30 - 27 - 4, String(bl.rows[3].h));
+  eq('one inch tall too, then the gap', bl.height, 224);
+  eq('the gap is 3 mm, 2 mm blank at the top (build 121)', [shared.LABEL_GAP_MM, shared.LABEL_TOP_MM, bl.rows[0].h], [3, 2, 16]);
+  check('the bars take what the words leave, clear of the foot', bl.rows[3].h === 200 - 16 - 30 - 30 - 27 - 8, String(bl.rows[3].h));
   eq('a label is never the printer\'s own text', shared.canPrintAsText(bl), false);
   const exact = shared.encodeRasterEscPos(new Uint8Array(48 * 200), 384, 200, 'fast', true);
   const usual = shared.encodeRasterEscPos(new Uint8Array(48 * 200), 384, 200, 'fast');
@@ -897,8 +895,8 @@ function build115() {
     check(name + ': no Preview button (Print shows the bill)', !src.includes("t('bill.preview')"));
     check(name + ': 📄 switches the quotation', /shop\.setQuotationMode\(!shop\.quotationMode\)[\s\S]{0,300}📄/.test(src));
     check(name + ': not on a quotation-only device', /shop\.quoteOnly \? null :/.test(src));
-    check(name + ': the summary: today, old balance, grand total, paid, remaining', ['sum.today', 'sum.old', 'sum.grand', 'sum.paid', 'sum.left'].every((k) => src.includes("t('" + k + "')")));
-    check(name + ': remaining typed sets paid', src.includes('const p = round2(walkIn + shop.cartTotal - n);') && src.includes('if (p >= 0) shop.setPaidInput(String(p));'));
+    check(name + ': the summary: today, old balance, grand total, cash, digital, remaining', ['sum.today', 'sum.old', 'sum.grand', 'sum.cash', 'sum.digital', 'sum.left'].every((k) => src.includes("t('" + k + "')")));
+    check(name + ': remaining typed sets what was paid', src.includes('typePay(box, text, from, due, isRegular)') && src.includes("onPayTyped('left', "));
     check(name + ': editing only after ✏️', src.includes('sumEdit ?'));
     check(name + ': the grouping switch', src.includes('shop.setGroupOn(!shop.groupOn)'));
     check(name + ': units in their size\'s colour', src.includes('unitTone('));
@@ -1074,7 +1072,7 @@ function build117() {
     }
     for (const f of ['mobile/src/screens/BillScreen.tsx', 'client/src/pages/BillPage.tsx']) {
       const src = rd(f);
-      check(f + ': the Paid now box is gone, the payment rows stay', !/pay-box|payBox|bill\.paidNow|bill\.printBalance/.test(src) && src.includes("t('sum.paid')") && src.includes("t('sum.left')"));
+      check(f + ': the Paid now box is gone, the payment rows stay', !/pay-box|payBox|bill\.paidNow|bill\.printBalance/.test(src) && src.includes("t('sum.cash')") && src.includes("t('sum.digital')") && src.includes("t('sum.left')"));
     }
   }
 
@@ -1112,10 +1110,10 @@ function build117() {
   check('web: no figures strip over the bill details', !web.includes('className="sum-row"'));
   check('web: the rows on the line\'s own grid', rd('client/src/styles.css').includes('.sum-line {\n  display: grid;\n  grid-template-columns: 34px 26px minmax(0, 1fr) 34px 34px 104px 34px 34px;'));
   for (const [n, src] of [['tablet', tab], ['web', web]]) {
-    check(n + ': rows only for a customer\'s bill with something on it', src.includes('shop.customer && !shop.quotationMode && shop.cart.some(lineHasSomething) ?'));
+    check(n + ': rows for every bill with something on it, a walk-in too (build 121), never a quotation', src.includes('{!shop.quotationMode && shop.cart.some(lineHasSomething) ? ('));
     let from = src.indexOf(n === 'tablet' ? 'styles.sumBlock}>' : '<li className="slip-sum"');
-    const order = ["t('sum.today')", "t('sum.old')", "t('sum.grand')", "t('sum.paid')", "t('sum.left')"].map((k) => (from = src.indexOf(k, from)));
-    check(n + ': today, old balance, total, paid, remaining, in that order', order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), JSON.stringify(order));
+    const order = ["t('sum.today')", "t('sum.old')", "t('sum.grand')", "t('sum.cash')", "t('sum.digital')", "t('sum.left')"].map((k) => (from = src.indexOf(k, from)));
+    check(n + ': today, old balance, total, cash, digital, remaining, in that order', order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), JSON.stringify(order));
   }
   build117b();
 }
@@ -1220,7 +1218,107 @@ function build120() {
   }
 }
 
+/* Build 121: the shop's list of 25 Dec. */
+function build121() {
+  console.log('\nBuild 121: cash and digital');
+  const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+  const { readPay, typePay, payInFull, paySplit, howSaid, moneyIn } = shared;
+  const box = (paidInput = '', digitalInput = '') => ({ paidInput, digitalInput });
+  const pays = (b, due, customer = true) => { const p = readPay(b, due, customer); return [p.cash, p.digital, p.left]; };
+  // A customer: owes 700, 509 today, 1209 in all.
+  eq('blank: nothing paid, all of it owed', pays(box(), 1209), [0, 0, 1209]);
+  eq('Remaining typed 0: paid in full, in cash', pays(typePay('left', '0', box(), 1209, true), 1209), [1209, 0, 0]);
+  eq('Remaining 1000: 209 in cash', pays(typePay('left', '1000', box(), 1209, true), 1209), [209, 0, 1000]);
+  eq('digital 500 first, then Remaining 0: the rest is cash', pays(typePay('left', '0', typePay('digital', '500', box(), 1209, true), 1209, true), 1209), [709, 500, 0]);
+  eq('cash 1209, then digital 500: 709 and 500, not 500 too much', pays(typePay('digital', '500', box('1209'), 1209, true), 1209), [709, 500, 0]);
+  eq('digital 300, then cash 200: both kept, 709 left', pays(typePay('cash', '200', typePay('digital', '300', box(), 1209, true), 1209, true), 1209), [200, 300, 709]);
+  eq('more cash than asked is money ahead', pays(typePay('cash', '1300', box(), 1209, true), 1209), [1300, 0, -91]);
+  eq('Remaining -91 says the same', pays(typePay('left', '-91', box(), 1209, true), 1209), [1300, 0, -91]);
+  eq('notes counted out', pays(typePay('cash', '100+50+20', box(), 1209, true), 1209), [170, 0, 1039]);
+  eq('no amount, no change', [typePay('cash', 'abc', box(), 1209, true), typePay('left', '', box(), 1209, true), typePay('left', '1500', box(), 1209, true)], [null, null, null]);
+  eq('Full in cash, Full digital', [pays(payInFull('cash', 1209, true), 1209), pays(payInFull('digital', 1209, true), 1209)], [[1209, 0, 0], [0, 1209, 0]]);
+  // A box is worked out from what the boxes held before it was typed in, not after each key.
+  const typed = (which, keys, from, due) => { let b = from; for (let i = 1; i <= keys.length; i++) b = typePay(which, keys.slice(0, i), from, due, true) ?? b; return b; };
+  eq('typing 500 key by key ends as 500 typed at once', typed('digital', '500', box('1209'), 1209), typePay('digital', '500', box('1209'), 1209, true));
+  // A walk-in pays in full; only how is asked.
+  eq('a walk-in, untouched: all cash', pays(box(), 340, false), [340, 0, 0]);
+  eq('digital 100: the rest cash', pays(typePay('digital', '100', box(), 340, false), 340, false), [240, 100, 0]);
+  eq('cash 100: the rest digital', pays(typePay('cash', '100', box(), 340, false), 340, false), [100, 240, 0]);
+  eq('more than the bill cannot be typed', typePay('digital', '400', box(), 340, false), null);
+  eq('Full digital stays full when an item is added', pays(payInFull('digital', 340, false), 400, false), [0, 400, 0]);
+  eq('an item taken off never leaves more digital than the bill', pays(box('', '300'), 200, false), [0, 200, 0]);
+  eq('a bill from before says nothing of how', [paySplit(100, undefined), howSaid(100, undefined, { cash: 'Cash', digital: 'Digital' }, String)], [null, '']);
+  eq('in words', [[100, 0], [100, 100], [500, 300], [0, 0]].map(([a, d]) => howSaid(a, d, { cash: 'Cash', digital: 'Digital' }, String)), ['Cash', 'Digital', 'Cash 200 + Digital 300', '']);
+  eq('the day\'s money: bills and payments, no balance written in by hand', moneyIn([{ paid: 100, digital: 40 }, { paid: 50 }], [{ amount: 500, digital: 500 }, { amount: -900, kind: 'oldBalance' }]), { cash: 110, digital: 540 });
+  // On paper.
+  const st = { shopName: 'S', footer: '', paper: '58mm', language: 'en' };
+  const bill = { no: 1, at: '2026-12-25T10:00:00Z', lines: [{ itemId: 'a', nameEn: 'Rice', nameKn: '', qty: 1, rate: 500 }], total: 500, paid: 500, balance: 200, previousBalance: 200, previousBalanceAt: '2026-12-20T10:00:00Z', showBalance: true, customer: { id: 'c', name: 'R', phone: '' } };
+  const kv = (b) => shared.buildReceipt(b, st).rows.filter((r) => r.t === 'kv').map((r) => r.left + '|' + r.right);
+  check('paid in cash prints Paid (Cash)', kv({ ...bill, digital: 0 }).includes('Paid (Cash)|500'), JSON.stringify(kv({ ...bill, digital: 0 })));
+  const mix = kv({ ...bill, digital: 300 });
+  const at = mix.indexOf('Paid|500');
+  check('both ways: Paid, then Cash and Digital under it', at > 0 && mix[at + 1] === 'Cash|200' && mix[at + 2] === 'Digital|300', JSON.stringify(mix));
+  check('an older bill prints as it did', kv(bill).includes('Paid|500'));
+  check('the old balance keeps its date on paper', kv(bill).some((l) => /^Old bal\. 20 Dec/.test(l) || /Old bal.*20/.test(l)), JSON.stringify(kv(bill)));
+  check('a payment slip says how', shared.buildPaymentReceipt({ amount: 500, digital: 500, at: bill.at, customer: null, balance: 0 }, st, shared.receiptLabelsFor('en')).rows.some((r) => r.t === 'kv' && r.left === 'Received (Digital)'));
+
+  console.log('\nBuild 121: the open bills');
+  const cust = (id, balance, lastVisit = '2026-12-20T10:00:00Z') => ({ id, name: id, phone: '', balance, lastVisit });
+  eq('the old balance has a date at once', [shared.owedSince(cust('a', 700)), shared.owedSince(cust('a', 0)), shared.owedSince(cust('a', -50)), shared.owedSince(null)], ['2026-12-20T10:00:00Z', null, null, null]);
+  const d = (id, more) => ({ ...shared.emptyDraft(id), ...more });
+  const list = [d('t1', { customer: cust('a', 700) }), d('t2', { customer: cust('b', 90) }), d('t3', { customer: cust('a', 700), editsBill: { no: 5 } }), d('t4', { customer: cust('c', 0) })];
+  eq('who still has none', shared.undatedCustomers(list), 'a,b');
+  const dated = shared.dateBalances(list, 'a', '2026-12-21T10:00:00Z');
+  eq('the answer goes to their bill, whichever tab is showing; never to a bill being edited', dated.map((x) => x.customerBalanceAt ?? null), ['2026-12-21T10:00:00Z', null, null, null]);
+  check('nothing to say: the same list', shared.dateBalances(list, 'a', null) === list && shared.dateBalances(dated, 'a', '2026-12-21T10:00:00Z') === dated);
+  // A slow save: the shopkeeper moved to another bill meanwhile.
+  const tabs = { list: [d('t1'), d('t2'), d('t3')], activeId: 't2' };
+  const saved = shared.closeSaved(tabs, tabs.list[0], 'new');
+  eq('the bill that was saved closes, not the one now showing', [saved.list.map((x) => x.id), saved.activeId], [['t2', 't3'], 't2']);
+  eq('saved while showing: on to its neighbour', (({ list: l, activeId }) => [l.map((x) => x.id), activeId])(shared.closeSaved({ ...tabs, activeId: 't1' }, tabs.list[0], 'new')), [['t2', 't3'], 't2']);
+  const only = shared.closeSaved({ list: [tabs.list[0]], activeId: 't1' }, tabs.list[0], 'new');
+  check('the only bill is cleared where it is', only.list.length === 1 && only.activeId === 't1' && only.list[0].draftId !== tabs.list[0].draftId);
+  check('already another bill in that tab: left alone', shared.closeSaved(tabs, { id: 't1', draftId: 'someone-else' }, 'new') === tabs);
+  for (const app of ['mobile', 'client']) {
+    const src = rd(app + '/src/lib/useShop.tsx');
+    check(app + ': every save closes its own tab', (src.match(/closeSaved\(prev, active, nextLineId\('bill'\)\)/g) ?? []).length === 3);
+    check(app + ': how it was paid goes with the bill, new and edited', (src.match(/digital: options\.digital/g) ?? []).length === 2);
+    const sug = rd(app + '/src/lib/useStockSuggest.ts');
+    check(app + ': the cost under a line comes from the item\'s units, wherever it was picked', !/units\[line\.itemId\]\?\.find/.test(sug) && /const costFor[\s\S]{0,400}unitsFor\(line\)\.find/.test(sug));
+    const page = rd(app === 'mobile' ? 'mobile/src/screens/BillScreen.tsx' : 'client/src/pages/BillPage.tsx');
+    check(app + ': how many are ticked stands in the heading, beside the tick box', page.includes("t('bill.ticked', { n: givenCount, of: written.length })"));
+    check(app + ': a box that is no amount stops the save', page.includes("setError(t('sum.bad'));"));
+    const who = rd(app === 'mobile' ? 'mobile/src/screens/CustomersScreen.tsx' : 'client/src/pages/CustomersPage.tsx');
+    check(app + ': Receive payment asks cash and digital', who.includes("t('pay.cash')") && who.includes("t('pay.digital')") && who.includes('digital: payDigital ?? 0'));
+  }
+
+  const webDialog = rd('client/src/components/Dialog.tsx');
+  check('web: a dialog takes the cursor once, as it opens, not after every key', /panel\.current\?\.focus\(\);[\s\S]{0,120}\}, \[\]\);/.test(webDialog) && !webDialog.includes('}, [onClose]);'));
+  check('web: messages stand above the lines, not beside them', /\.slip-pane \{[^}]*flex-direction: column;/.test(rd('client/src/styles.css')));
+
+  console.log('\nBuild 121: no window over another screen (the app that looked stuck)');
+  const app = rd('mobile/App.tsx');
+  check('every billing tab says whether it is the one showing', app.includes('<ScreenShowing.Provider value={active && front}>') && app.includes("<ScreenShowing.Provider value={tab === 'bill' && app === 'billing'}>"));
+  for (const f of ['Dialog', 'CameraScan']) {
+    check(f + ': shows only while its screen does', /visible: wanted/.test(rd('mobile/src/components/' + f + '.tsx')) && rd('mobile/src/components/' + f + '.tsx').includes('const visible = useScreenShowing() && wanted;'));
+  }
+  const modals = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) { const p = dir + '/' + e.name; if (e.isDirectory()) walk(p); else if (/\.tsx$/.test(e.name) && rd(p).includes('<Modal')) modals.push(e.name); } };
+  walk('mobile/src');
+  eq('no other window in the app but the header\'s calculator', modals.sort(), ['Calculator.tsx', 'CameraScan.tsx', 'Dialog.tsx']);
+  check('Edit bill from a profile closes the profile', rd('mobile/src/screens/CustomersScreen.tsx').includes('onOpenBill={() => { setOpen(null); onOpenBill?.(); }}'));
+
+  console.log('\nBuild 121: labels');
+  eq('the roll as asked', shared.readLabelRoll({ heightMm: '25', gapMm: '3.5', topMm: '0' }), { heightMm: 25, gapMm: 3.5, topMm: 0 });
+  eq('nothing sent, or nonsense: the usual', [shared.readLabelRoll({}), shared.readLabelRoll({ heightMm: 900, gapMm: 'x', topMm: 99 })], [{ heightMm: 25, gapMm: 3, topMm: 2 }, { heightMm: 25, gapMm: 3, topMm: 2 }]);
+  const lab = { code: '8901725010218', modules: '101'.repeat(31) + '10', title: 'Players', price: 'Rs 110' };
+  eq('a wider gap is more paper after each label', shared.buildBarcodeLabel(lab, { paper: '58mm' }, { gapMm: 4 }).height, 232);
+  eq('no space at the top when asked for none', shared.buildBarcodeLabel(lab, { paper: '58mm' }, { topMm: 0 }).height, 224);
+  check('the stock tab passes on the roll it is sent', rd('mobile/src/screens/StockScreen.tsx').includes('readLabelRoll(msg as'));
+}
+
 async function main() {
+  build121();
   build120();
   build117();
   build116();
@@ -1454,6 +1552,29 @@ async function main() {
     await sleep(15);
     const odNext = (await call('/bills', 'POST', { lines: [{ itemId: 'o2', qty: 1, rate: 50 }], customerId: od.id, paid: 0 })).body;
     eq('and on their next bill', odNext.previousBalance + ' ' + odNext.previousBalanceAt, '600 ' + odPay.at);
+
+    console.log('\nCash and digital on the server (build 121)');
+    const day0 = (await call('/summary/today')).body;
+    const cd = (await call('/customers', 'POST', { name: 'Cash Digital', phone: '9000000781' })).body;
+    const cdLine = (rate) => ({ lines: [{ itemId: 'cd', qty: 1, rate }], customerId: cd.id });
+    const cd1 = (await call('/bills', 'POST', { ...cdLine(500), paid: 400, digital: 150 })).body;
+    eq('a bill keeps how it was paid', [cd1.paid, cd1.digital, cd1.balance], [400, 150, 100]);
+    eq('read back the same', (await call('/bills/' + cd1.no)).body.digital, 150);
+    eq('never more digital than was paid', (await call('/bills', 'POST', { ...cdLine(100), paid: 60, digital: 90 })).body.digital, 60);
+    check('an older app says nothing, and nothing is written', !('digital' in (await call('/bills', 'POST', { ...cdLine(10), paid: 10 })).body));
+    eq('below zero is refused', (await call('/bills', 'POST', { ...cdLine(10), paid: 10, digital: -5 })).status, 400);
+    const cdEdit = (await call('/bills/' + cd1.no, 'PUT', { ...cdLine(500), paid: 500, digital: 500 })).body;
+    eq('an edit changes it', [cdEdit.paid, cdEdit.digital], [500, 500]);
+    eq('an older app\'s edit keeps it, within what was paid', (await call('/bills/' + cd1.no, 'PUT', { ...cdLine(500), paid: 300 })).body.digital, 300);
+    const cdPay = (await call('/customers/' + cd.id + '/payments', 'POST', { amount: 200, digital: 120 })).body.payment;
+    eq('a payment too', [cdPay.amount, cdPay.digital], [200, 120]);
+    const day1 = (await call('/summary/today')).body;
+    eq('today\'s money: cash and digital, bills and payments together', [day1.cash - day0.cash, day1.digital - day0.digital], [0 + 0 + 10 + 80, 300 + 60 + 0 + 120]);
+    const stamp0 = (await call('/stamp')).body;
+    await call('/live/drafts/d_stamp', 'PUT', lv({ draft: { ...lv({}).draft, draftId: 'd_stamp', digitalInput: '50' } }));
+    eq('a bill being written elsewhere does not make every device read the book again', (await call('/stamp')).body, stamp0);
+    eq('it carries how it is being paid', (await call('/live/drafts?device=tab-B')).body.drafts.find((e) => e.draft.draftId === 'd_stamp').draft.digitalInput, '50');
+    await call('/live/drafts/d_stamp?device=tab-A', 'DELETE');
 
     console.log('\nHidden lines reach the saved bill');
     const hid = (await call('/bills', 'POST', { lines: [

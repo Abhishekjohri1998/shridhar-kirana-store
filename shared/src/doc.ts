@@ -5,6 +5,7 @@ import { INK_BLEED, INK_GUTTER, INK_STROKE_DOTS, inkBounds, inkRowFit, inkSlipSc
 import { inkMaxWidth, paperProfile } from './paper';
 import { EN_RECEIPT_LABELS, type ReceiptLabels } from './receiptLabels';
 import { lineName, pickLang } from './i18n';
+import { paySplit } from './pay';
 import { printedUnit } from './stock';
 import { QR_QUIET, customerQrText, qrBits, qrDot } from './qr';
 
@@ -204,9 +205,34 @@ export function labelDots(mm: unknown): number {
 /**
  * Blank paper after every label (build 113): the gap between stickers on the shop's roll. Printed
  * as part of each label, so ten labels in a row each start on their own sticker instead of creeping.
+ * 3 mm since build 121: at 1 mm the shop's roll crept up nearly 2 mm a label.
  */
-export const LABEL_GAP_MM = 1;
-const LABEL_GAP_DOTS = Math.round(LABEL_GAP_MM * LABEL_DOTS_PER_MM);
+export const LABEL_GAP_MM = 3;
+/** Blank at the top of every label (build 121): the name used to print on the sticker's very edge. */
+export const LABEL_TOP_MM = 2;
+
+/** A roll of stickers, in mm: how tall one is, the gap to the next, the space kept at its top. */
+export type LabelRoll = { heightMm?: number; gapMm?: number; topMm?: number };
+
+/** The roll as typed or as stock sent it: anything missing or out of reach is the usual figure. */
+export function readLabelRoll(raw: { heightMm?: unknown; gapMm?: unknown; topMm?: unknown }): Required<LabelRoll> {
+  const within = (v: unknown, max: number, usual: number) => {
+    const n = v == null || String(v).trim() === '' ? NaN : Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10) / 10 : usual;
+  };
+  return {
+    heightMm: readLabelMm(raw.heightMm),
+    gapMm: within(raw.gapMm, 15, LABEL_GAP_MM),
+    topMm: within(raw.topMm, 10, LABEL_TOP_MM),
+  };
+}
+
+/** A label in dots: the sticker, the blank at its top, and the whole length of paper with the gap. */
+function labelRollDots(roll: LabelRoll): { height: number; top: number; paper: number } {
+  const r = readLabelRoll(roll);
+  const height = labelDots(r.heightMm);
+  return { height, top: Math.round(r.topMm * LABEL_DOTS_PER_MM), paper: height + Math.round(r.gapMm * LABEL_DOTS_PER_MM) };
+}
 
 /** The millimetres box read back: a number 12 to 100, else the usual inch. */
 export function readLabelMm(raw: unknown): number {
@@ -409,6 +435,8 @@ function shopHeaderRows(settings: Settings, labels: ReceiptLabels, lang: 'en' | 
  */
 export type PaymentSlip = {
   amount: number;
+  /** How much of it was digital (build 121): the slip then says how the money came. */
+  digital?: number;
   /** When the money came in (ISO). */
   at: string;
   note?: string;
@@ -456,7 +484,9 @@ export function buildPaymentReceipt(
   if (known) {
     rows.push({ t: 'kv', left: before < 0 ? labels.advance : labels.oldBalance, right: money(Math.abs(before)), size: 22 });
   }
-  rows.push({ t: 'kv', left: labels.received, right: money(round2(slip.amount)), size: 30, bold: true });
+  const how = howPaid(slip.amount, slip.digital, labels);
+  rows.push({ t: 'kv', left: labels.received + how.beside, right: money(round2(slip.amount)), size: 30, bold: true });
+  for (const r of how.under) rows.push({ t: 'kv', left: r.left, right: r.right, size: 20 });
   if (known) {
     rows.push({
       t: 'kv',
@@ -485,25 +515,25 @@ export function buildPaymentReceipt(
 export function buildCustomerCard(
   customer: { id: string; name: string; nameKn?: string; phone?: string },
   settings: Settings,
-  heightMm: number = LABEL_DEFAULT_MM,
+  roll: LabelRoll = {},
 ): ReceiptDoc {
   // Build 107: a sticker, 2 inch by 1 inch unless told otherwise. The code, the name, the phone
   // and nothing else -- no shop name, no footer.
   const lang = receiptLangOf(settings);
   const width = Math.min(paperProfile(settings.paper).dots, 400);
-  // The sticker itself, then the gap to the next one (build 113).
-  const height = labelDots(heightMm);
+  // The sticker with a blank strip at its top, then the gap to the next one (builds 113, 121).
+  const { height, top, paper } = labelRollDots(roll);
   const bits = qrBits(customerQrText(customer.id));
   const quiet = 2;
-  const dot = Math.max(2, Math.min(8, Math.floor((height - 8) / (bits.length + 2 * quiet))));
+  const dot = Math.max(2, Math.min(8, Math.floor((height - top - 8) / (bits.length + 2 * quiet))));
   const block = (bits.length + 2 * quiet) * dot;
   const side = [{ text: pickLang(customer.name, customer.nameKn, lang) || customer.name, size: 26, bold: true }];
   if (customer.phone) side.push({ text: customer.phone, size: 22, bold: false });
   return {
     width,
-    height: height + LABEL_GAP_DOTS,
+    height: paper,
     rows: [
-      { t: 'space', h: Math.max(0, Math.floor((height - block) / 2)) },
+      { t: 'space', h: top + Math.max(0, Math.floor((height - top - block) / 2)) },
       { t: 'qr', bits, dot, quiet, side },
     ],
   };
@@ -513,23 +543,24 @@ export function buildCustomerCard(
 export function buildBarcodeLabel(
   label: { code: string; modules: string; title: string; price: string },
   settings: Settings,
-  heightMm: number = LABEL_DEFAULT_MM,
+  roll: LabelRoll = {},
 ): ReceiptDoc {
   const width = Math.min(paperProfile(settings.paper).dots, 400);
-  const height = labelDots(heightMm);
-  const rows: Row[] = [{ t: 'space', h: 2 }];
-  let used = 2;
+  const { height, top, paper } = labelRollDots(roll);
+  // At least a hair, so the name is never cut by the edge even with no space asked for.
+  const rows: Row[] = [{ t: 'space', h: Math.max(2, top) }];
+  let used = Math.max(2, top);
   // One line each: a second line would push the digits off the sticker.
   const title = label.title.trim().slice(0, 28);
   if (title) { rows.push({ t: 'center', text: title, size: 20, bold: true }); used += 30; }
   const price = label.price.trim().slice(0, 30);
   if (price) { rows.push({ t: 'center', text: price, size: 20, bold: true }); used += 30; }
   const module = Math.max(1, Math.min(4, Math.floor((width - 40) / label.modules.length)));
-  // What is left after the digits' line (27) and a hair of margin goes to the bars.
-  rows.push({ t: 'bars', modules: label.modules, module, h: Math.max(24, height - used - 27 - 4) });
+  // What is left after the digits' line (27) and 1 mm under it goes to the bars.
+  rows.push({ t: 'bars', modules: label.modules, module, h: Math.max(24, height - used - 27 - 8) });
   rows.push({ t: 'center', text: label.code, size: 18 });
   // The sticker, then the gap to the next one (build 113).
-  return { width, height: height + LABEL_GAP_DOTS, rows };
+  return { width, height: paper, rows };
 }
 
 /** The file a shared customer card is saved as. */
@@ -769,6 +800,7 @@ export function buildReceipt(
   if (summary) {
     rows.push(
       { t: 'kv', left: pay.paid.left, right: pay.paid.right, size: 22 },
+      ...pay.split.map((r): Row => ({ t: 'kv', left: r.left, right: r.right, size: 20 })),
       { t: 'kv', left: pay.left.left, right: pay.left.right, size: 26, bold: true },
     );
   }
@@ -798,14 +830,31 @@ export function buildReceipt(
 export interface PayRow { left: string; right: string }
 
 /**
+ * How money came, for the paper (build 121): one way is said beside its figure ("Paid (Cash)"),
+ * both ways get a row each under it. Nothing for money nobody was asked about, or for none.
+ */
+export function howPaid(
+  taken: number, digital: number | null | undefined, labels: Pick<ReceiptLabels, 'cash' | 'digital'>,
+): { beside: string; under: PayRow[] } {
+  const s = paySplit(taken, digital);
+  if (!s || !(taken > 0)) return { beside: '', under: [] };
+  if (s.digital === 0 || s.cash === 0) return { beside: ' (' + (s.cash > 0 ? labels.cash : labels.digital) + ')', under: [] };
+  return { beside: '', under: [{ left: labels.cash, right: money(s.cash) }, { left: labels.digital, right: money(s.digital) }] };
+}
+
+/**
  * A bill's payment block as the slip and the shared PDF print it (build 117), in the order the
  * bill screen's list shows it: Today's total, Old balance with its date (when they owed
  * something and it is printed), Advance (money they had paid ahead, taken off), TOTAL, Paid,
  * Remaining balance. TOTAL is there whether or not the rest is printed.
  */
 export function paymentRows(bill: Bill, labels: ReceiptLabels): {
-  today: PayRow; old: PayRow | null; advance: PayRow | null; total: PayRow; paid: PayRow; left: PayRow;
+  today: PayRow; old: PayRow | null; advance: PayRow | null; total: PayRow; paid: PayRow;
+  /** Cash and Digital under Paid, when it came both ways. */
+  split: PayRow[];
+  left: PayRow;
 } {
+  const how = howPaid(bill.paid, bill.digital, labels);
   const carried = carriedBalance(bill.showBalance, bill.previousBalance);
   const advance = round2(bill.advance ?? 0);
   return {
@@ -815,7 +864,8 @@ export function paymentRows(bill: Bill, labels: ReceiptLabels): {
       : null,
     advance: advance > 0 ? { left: labels.advance, right: '-' + money(advance) } : null,
     total: { left: labels.total, right: money(round2(bill.total + carried - advance)) },
-    paid: { left: labels.paid, right: money(bill.paid) },
+    paid: { left: labels.paid + how.beside, right: money(bill.paid) },
+    split: how.under,
     left: { left: labels.left, right: money(bill.balance) },
   };
 }

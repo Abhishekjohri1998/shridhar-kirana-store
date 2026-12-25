@@ -120,21 +120,14 @@ accepts(F.parseQty, 'qty', '1.2345', 1.235);
 accepts(F.parseQty, 'qty', '1.2344', 1.234);
 accepts(F.parseQty, 'qty', '0.3333', 0.333);
 
-console.log('\nPaid field');
-// Blank is a real answer here: it means paid in full.
-accepts((v) => F.parsePaid(v, 222), 'paid', '', 222);
-accepts((v) => F.parsePaid(v, 222), 'paid', '   ', 222);
-accepts((v) => F.parsePaid(v, 222), 'paid', '0', 0);
-accepts((v) => F.parsePaid(v, 222), 'paid', '100', 100);
-accepts((v) => F.parsePaid(v, 222), 'paid', '222', 222);
-// Overpaying is allowed: it leaves the customer in credit.
-accepts((v) => F.parsePaid(v, 222), 'paid', '500', 500);
-accepts((v) => F.parsePaid(v, 222), 'paid', '99.995', 100);
-for (const bad of NOT_AMOUNTS.filter((b) => b.trim() !== '')) rejects((v) => F.parsePaid(v, 222), 'paid', bad);
-rejects((v) => F.parsePaid(v, 222), 'paid', '-1');
-rejects((v) => F.parsePaid(v, 222), 'paid', '10000001');
-check('a blank paid field rounds the total it stands in for',
-  F.parsePaid('', 12.345).ok && F.parsePaid('', 12.345).value === 12.35);
+console.log('\nThe cash, digital and remaining boxes (build 121)');
+const { amountOf } = require(path.join(ROOT, 'shared', 'dist', 'cjs', 'pay.js'));
+for (const [typed, want] of [['', 0], ['   ', 0], ['0', 0], ['100', 100], ['222', 222], ['500', 500], ['99.995', 100], ['100+50+20', 170]]) {
+  check('an amount box reads ' + JSON.stringify(typed) + ' as ' + want, amountOf(typed) === want, 'got ' + amountOf(typed));
+}
+for (const bad of NOT_AMOUNTS.filter((x) => x.trim() !== '').concat(['-1', '10000001', '100+'])) {
+  check('an amount box refuses ' + JSON.stringify(bad), amountOf(bad) === null, 'got ' + amountOf(bad));
+}
 
 console.log('\nQuiet-days field');
 for (const bad of NOT_NUMBERS) rejects(F.parseQuietDays, 'quiet days', bad);
@@ -689,10 +682,6 @@ eqs('a sum reaches the price box', F.parsePrice('44*2').ok && F.parsePrice('44*2
 check('a sum that comes to zero is refused like any zero', !F.parsePrice('10-10').ok);
 check('and so is one that goes negative', !F.parsePrice('10-25').ok);
 check('a sum over the maximum is refused', !F.parsePrice('999999*99').ok);
-eqs('the paid box adds up the notes', F.parsePaid('100+50+20', 0).value, 170);
-eqs('and a blank one still means the whole total', F.parsePaid('', 170).value, 170);
-check('a half-typed sum in the paid box is refused, not read as zero',
-  !F.parsePaid('100+', 0).ok);
 
 /* ------------------------------------------------------------------ *
  * Turning the page on the slip                                        *

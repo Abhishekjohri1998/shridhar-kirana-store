@@ -22,7 +22,10 @@ export type Draft = {
   customerBalanceAt: string | null;
   /** What has been typed into the customer boxes but not yet attached to anybody. */
   typed: { name: string; nameKn: string; phone: string };
+  /** What was paid in all, as typed; blank is nothing for a customer, in full for a walk-in. */
   paidInput: string;
+  /** How much of that was digital, as typed (build 121): see readPay. Absent or blank is none. */
+  digitalInput?: string;
   /** The balance lines print: set by itself, whenever the customer owes or is left owing something. */
   printBalance: boolean;
   /** The bill's own note, which prints under the totals. Travels with the bill like the payment. */
@@ -267,6 +270,7 @@ export type LiveDraft = {
   customer: { id: string; name: string; nameKn?: string; phone?: string } | null;
   typed: { name: string; nameKn: string; phone: string };
   paidInput: string;
+  digitalInput?: string;
   note: string;
   hideNames?: boolean;
   lines: BillLine[];
@@ -294,6 +298,7 @@ export function draftForDevices(d: Draft): LiveDraft {
     customer: c ? { id: c.id, name: c.name, ...(c.nameKn ? { nameKn: c.nameKn } : {}), ...(c.phone ? { phone: c.phone } : {}) } : null,
     typed: d.typed,
     paidInput: d.paidInput,
+    ...(d.digitalInput ? { digitalInput: d.digitalInput } : {}),
     note: d.note,
     ...(d.hideNames ? { hideNames: true } : {}),
     lines,
@@ -454,6 +459,54 @@ export function afterClosing(list: Draft[], id: string, activeId: string): strin
   const left = list.filter((d) => d.id !== id);
   if (left.length === 0) return '';
   return (left[Math.max(0, at - 1)] ?? left[0])!.id;
+}
+
+/**
+ * The stack once a bill has been saved: its tab gone, or cleared when it was the only one. By the
+ * tab and the bill in it, not by whichever is showing (build 121): saving can take seconds on a
+ * slow line, and a shopkeeper who had moved to another bill meanwhile lost THAT one, while the saved
+ * bill stayed open to be saved again.
+ */
+export function closeSaved(
+  parked: { list: Draft[]; activeId: string }, saved: { id: string; draftId: string }, freshId: string,
+): { list: Draft[]; activeId: string } {
+  if (!parked.list.some((d) => d.id === saved.id && d.draftId === saved.draftId)) return parked;
+  if (parked.list.length <= 1) return { ...parked, list: [emptyDraft(saved.id)], activeId: saved.id };
+  const next = afterClosing(parked.list, saved.id, parked.activeId);
+  const list = closeDraft(parked.list, saved.id, freshId);
+  return { list, activeId: list.some((d) => d.id === next) ? next : list[0]!.id };
+}
+
+/**
+ * The day a customer's old balance is dated by, from what is already in hand: their newest bill or
+ * payment, the same day the server gives as `balanceAt`. Null when nothing is owed.
+ */
+export function owedSince(c: Pick<Customer, 'balance' | 'lastVisit'> | null | undefined): string | null {
+  return c && c.balance > 0 ? c.lastVisit ?? null : null;
+}
+
+/** A bill whose customer owes something and which does not know since when. A bill being edited keeps its own. */
+const undated = (d: Draft): boolean => !d.editsBill && d.customer != null && d.customer.balance > 0 && !d.customerBalanceAt;
+
+/** The customers whose old balance has no date yet on some open bill, as ids with commas between. */
+export function undatedCustomers(list: Draft[]): string {
+  return [...new Set(list.filter(undated).map((d) => d.customer!.id))].join(',');
+}
+
+/**
+ * The date the server gave for one customer's old balance, put on every open bill of theirs. Not
+ * only on the bill showing (build 121): the answer comes a moment later, by when another tab may be
+ * up, and the bill it was for was left without its date for good.
+ */
+export function dateBalances(list: Draft[], customerId: string, at: string | null): Draft[] {
+  if (!at) return list;
+  let moved = false;
+  const next = list.map((d) => {
+    if (d.editsBill || d.customer?.id !== customerId || d.customerBalanceAt === at) return d;
+    moved = true;
+    return { ...d, customerBalanceAt: at };
+  });
+  return moved ? next : list;
 }
 
 let counter = 0;

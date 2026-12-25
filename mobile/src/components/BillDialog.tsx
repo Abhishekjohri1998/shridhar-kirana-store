@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
-import { buildReceipt, stamp, historyViewSettings, hiddenLinesText, type Bill } from '@shridhar/shared';
+import { buildReceipt, stamp, historyViewSettings, hiddenLinesText, howSaid, money, type Bill } from '@shridhar/shared';
 import { Dialog } from './Dialog';
 import { ReceiptView } from './ReceiptView';
 import { Button, ErrorText, Notice } from './ui';
@@ -174,6 +174,7 @@ export function BillDialog({
     }
   };
 
+  const how = bill ? howSaid(bill.paid, bill.digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money) : '';
   const footer = asking ? (
     <>
       <Button
@@ -274,6 +275,7 @@ export function BillDialog({
       {/* Said before the receipt, not after it: this is the thing that changes what follows. */}
       {bill?.cancelled ? <Notice>{t('hist.cancelled')}</Notice> : null}
       {bill?.editedAt ? <Text style={{ color: C.soft, fontSize: 13, marginBottom: 6 }}>{t('hist.edited')} · {stamp(bill.editedAt)}</Text> : null}
+      {how ? <Text style={{ color: C.soft, fontSize: 14, marginBottom: 6 }}>{t('hist.paidHow', { how })}</Text> : null}
       {asking === 'cancel' ? <Notice>{t('hist.cancelNote')}</Notice> : null}
       {asking === 'delete' && bill ? (
         <Notice>

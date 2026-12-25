@@ -13,6 +13,7 @@ import { money, pickLang, shortcutFor, type MsgKey } from '@shridhar/shared';
 import { Mark, SECTION_ICONS } from './src/components/Icons';
 import { onHardwareShortcut, setBillShowing, setScanCatch, setShortcuts } from './src/lib/native';
 import { PrintGate, PrintProvider } from './src/lib/usePrint';
+import { ScreenShowing } from './src/lib/showing';
 import { ShopGate, ShopProvider, useKeepFresh, useShop } from './src/lib/useShop';
 import { reportInsets, useHeldInsets } from './src/lib/screenEdges';
 import { BillScreen } from './src/screens/BillScreen';
@@ -42,13 +43,15 @@ const CustomersTab = memo(CustomersScreen);
 const HistoryTab = memo(HistoryScreen);
 const SettingsTab = memo(SettingsScreen);
 
-/** A tab that stays mounted and sits still while it is not showing (see ShopGate). */
-function StillTab({ active, children }: { active: boolean; children: ReactNode }) {
+/** A tab that stays mounted and sits still while it is not showing (see ShopGate). `front`: billing is up, not Stock. */
+function StillTab({ active, front, children }: { active: boolean; front: boolean; children: ReactNode }) {
   return (
     <View style={active ? styles.visible : styles.hidden}>
-      <ShopGate active={active}>
-        <PrintGate active={active}>{children}</PrintGate>
-      </ShopGate>
+      <ScreenShowing.Provider value={active && front}>
+        <ShopGate active={active}>
+          <PrintGate active={active}>{children}</PrintGate>
+        </ShopGate>
+      </ScreenShowing.Provider>
     </View>
   );
 }
@@ -338,15 +341,17 @@ function Shell() {
             another tab matters more here than saving a few megabytes. */}
         <View style={[styles.body, app !== 'billing' && styles.hidden]}>
           <View style={tab === 'bill' ? styles.visible : styles.hidden}>
-            <BillScreen />
+            <ScreenShowing.Provider value={tab === 'bill' && app === 'billing'}>
+              <BillScreen />
+            </ScreenShowing.Provider>
           </View>
-          <StillTab active={tab === 'customers'}>
+          <StillTab active={tab === 'customers'} front={app === 'billing'}>
             <CustomersTab onOpenBill={openBill} />
           </StillTab>
-          <StillTab active={tab === 'history'}>
+          <StillTab active={tab === 'history'} front={app === 'billing'}>
             <HistoryTab onOpenBill={openBill} />
           </StillTab>
-          <StillTab active={tab === 'settings'}>
+          <StillTab active={tab === 'settings'} front={app === 'billing'}>
             <SettingsTab />
           </StillTab>
         </View>

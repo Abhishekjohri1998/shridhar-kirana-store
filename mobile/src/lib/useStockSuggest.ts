@@ -489,7 +489,7 @@ export function useStockSuggest() {
     const mem = memory.current[line.itemId];
     if (mem?.rate && mem.rate > 0) return { rate: mem.rate };
     if (!line.stockItemId) return null;
-    const unit = units[line.itemId]?.find((u) => u.code === line.unit);
+    const unit = unitsFor(line).find((u) => u.code === line.unit);
     if (unit) {
       const rate = pickRate(unit, 1);
       if (rate > 0) return { rate, basePrice: unit.basePrice, slabs: unit.slabs };
@@ -584,7 +584,9 @@ export function useStockSuggest() {
   /** What one of the line's unit costs the shop, when stock has it (build 101); null otherwise. */
   const costFor = (line: BillLine): number | null => {
     if (!line.stockItemId) return null;
-    const u = units[line.itemId]?.find((x) => x.code === line.unit);
+    // The item's units (`unitsFor`), not the line's: build 118 moved picked lines there, and the cost
+    // kept looking in the old place and showed nowhere (build 121).
+    const u = unitsFor(line).find((x) => x.code === line.unit);
     return u && typeof u.cost === 'number' && u.cost > 0 ? u.cost : null;
   };
 

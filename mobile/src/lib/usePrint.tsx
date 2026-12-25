@@ -5,7 +5,7 @@ import * as Sharing from 'expo-sharing';
 import {
   billPdfName, billPdfPages, buildBarcodeLabel, buildCustomerCard, buildPaymentReceipt, buildReceipt, customerCardName, paymentSlipName, pdfFromJpegs, receiptAsText, money, shopNameOnPaper,
   lineHasSomething, printSpeedOf, whatsappNumber,
-  type Bill, type PaymentSlip, type ReceiptDoc, type Settings,
+  type Bill, type LabelRoll, type PaymentSlip, type ReceiptDoc, type Settings,
 } from '@shridhar/shared';
 import { api } from './api';
 import { base64ToBytes, bytesToBase64 } from './base64';
@@ -57,15 +57,15 @@ type PrintApi = {
   /** The payment slip's picture into the customer's WhatsApp chat; the share sheet without WhatsApp. */
   whatsappPayment: (slip: PaymentSlip, settings: Settings, number: string) => Promise<void>;
   /** A customer's QR card (build 105) on the receipt printer. */
-  printCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
+  printCard: (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => Promise<void>;
   /** The customer's QR card as a picture, to share. */
-  shareCard: (customer: CardCustomer, settings: Settings, heightMm?: number) => Promise<void>;
+  shareCard: (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => Promise<void>;
   /** Whether the chosen printer is connected, checked every little while. */
   printerState: PrinterState;
   /** The chip's tap: connect now (or check again). */
   connectNow: () => Promise<void>;
   /** Barcode labels from the Stock tab, on the receipt printer. */
-  printLabels: (labels: BarcodeLabel[], copies: number, heightMm?: number) => Promise<void>;
+  printLabels: (labels: BarcodeLabel[], copies: number, roll?: LabelRoll) => Promise<void>;
   /** When the printer is let go for other apps, on this device (build 110). */
   letGo: LetGoMode;
   setLetGo: (mode: LetGoMode) => void;
@@ -238,7 +238,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 
   const printCard = useCallback(
-    (customer: CardCustomer, settings: Settings, heightMm?: number) => printDoc(buildCustomerCard(customer, settings, heightMm), settings),
+    (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => printDoc(buildCustomerCard(customer, settings, roll), settings),
     [printDoc],
   );
 
@@ -258,7 +258,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
    * WebView, a picture per page. Replaces the slip picture, which a forty-line bill turned into
    * a strip too thin to read.
    */
-  const printLabels = useCallback(async (labels: BarcodeLabel[], copies: number, heightMm?: number) => {
+  const printLabels = useCallback(async (labels: BarcodeLabel[], copies: number, roll?: LabelRoll) => {
     if (!printer) throw new PrinterError(shop.t('set.printerNone'));
     if (busy) throw new PrinterError(shop.t('bill.printing'));
     setBusy(true);
@@ -268,7 +268,7 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       const n = Math.max(1, Math.min(200, Math.floor(copies)));
       const parts: Uint8Array[] = [];
       for (const label of labels) {
-        const dots = await raster.current?.rasterize(buildBarcodeLabel(label, shop.settings, heightMm));
+        const dots = await raster.current?.rasterize(buildBarcodeLabel(label, shop.settings, roll));
         if (!dots) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
         const one = rasterToEscPos(dots, speed, true);
         for (let k = 0; k < n; k++) parts.push(one);
@@ -391,12 +391,12 @@ export function PrintProvider({ children }: { children: ReactNode }) {
 
   /** The customer's card as a picture, through the share sheet (WhatsApp, Bluetooth, Files...). */
   const shareCard = useCallback(
-    async (customer: CardCustomer, settings: Settings, heightMm?: number) => {
+    async (customer: CardCustomer, settings: Settings, roll?: LabelRoll) => {
       if (busy) throw new PrinterError(shop.t('bill.printing'));
       setBusy(true);
       try {
         if (!(await Sharing.isAvailableAsync())) throw new PrinterError(shop.t('hist.cannotShare'));
-        const picture = await raster.current?.imageOf(buildCustomerCard(customer, settings, heightMm));
+        const picture = await raster.current?.imageOf(buildCustomerCard(customer, settings, roll));
         if (!picture) throw new PrinterError('The receipt renderer is not ready yet. Try once more.');
         const file = FileSystem.cacheDirectory + customerCardName(customer);
         await FileSystem.writeAsStringAsync(file, picture.image.replace(/^data:image\/png;base64,/, ''), {

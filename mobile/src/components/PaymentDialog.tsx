@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import {
-  backTo, balanceAsOf, customerName, money, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
+  backTo, balanceAsOf, customerName, howSaid, money, stamp, whatsappNumber, type Customer, type Payment, type PaymentSlip,
 } from '@shridhar/shared';
 import { Dialog } from './Dialog';
 import { Button, ErrorText, Notice } from './ui';
@@ -46,6 +46,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment | null; o
 
   const slip = (): PaymentSlip | null => (payment && who ? {
     amount: payment.amount,
+    ...(payment.digital == null ? {} : { digital: payment.digital }),
     at: payment.at,
     note: payment.note,
     customer: { name: who.customer.name, nameKn: who.customer.nameKn, phone: who.customer.phone },
@@ -63,6 +64,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment | null; o
   };
   const isOld = payment?.kind === 'oldBalance';
   const s = slip();
+  const how = payment ? howSaid(payment.amount, payment.digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money) : '';
   const say = (n: number) => (n < 0 ? t('pay.advanceAmt', { amount: money(-n) }) : money(n));
 
   return (
@@ -93,7 +95,7 @@ export function PaymentDialog({ payment, onClose }: { payment: Payment | null; o
           <Text style={styles.kind}>{isOld ? t('pay.oldRow') : t('pay.row')}</Text>
           <Text style={styles.amount}>{money(Math.abs(payment.amount))}</Text>
           <Text style={styles.small}>
-            {stamp(payment.at)}{payment.note ? ' · ' + payment.note : ''}{payment.cancelled ? ' · ' + t('pay.cancelled') : ''}
+            {stamp(payment.at)}{how ? ' · ' + how : ''}{payment.note ? ' · ' + payment.note : ''}{payment.cancelled ? ' · ' + t('pay.cancelled') : ''}
           </Text>
           {who ? (
             !isOld ? <Text style={styles.small}>{t('pay.oldThenNew', { before: say(Math.round((who.balance + payment.amount) * 100) / 100), after: say(who.balance) })}</Text> : null

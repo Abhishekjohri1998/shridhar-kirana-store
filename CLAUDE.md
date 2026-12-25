@@ -320,6 +320,26 @@ Write mode.
   the old one in `shopNameWas`, by which a backup is still known as this shop's (`shopNamed`).
 - Settings says which boxes print now (`set.slipNoteEn`/`set.slipNoteKn`).
 
+**Build 121** (the shop's list of 25 Dec):
+- **Cash and digital** (`shared/src/pay.ts`): `paid` is still all the money taken, and `digital` is the part
+  of it that was digital, on `Bill`, `Payment` and `Draft.digitalInput`. Money nobody said how is cash.
+  - Every bill has the two rows, walk-ins too; Remaining is for customers only. Remaining typed as 0
+    puts the rest down as cash. An amount that cannot be read stays red and the bill is not saved
+    (`readPay`, `typePay`, `amountOf`; `parsePaid` is gone).
+  - Receive payment has both boxes. Slips, rows and History's day total say how it was paid (`howSaid`).
+- **Old balance date:** at once from `lastVisit` (`owedSince`), then from the server, put on the bill by
+  CUSTOMER (`dateBalances`), not on whichever tab was in front. Missing ones are asked again every 20 s.
+- **The app that looked stuck:** an Android Modal belongs to the window, not to its tab, so a dialog left
+  open on a hidden tab swallowed every touch. `Dialog` and `CameraScan` show only while their own screen
+  does (`useScreenShowing` in `mobile/src/lib/showing.ts`). Any new Modal must do the same.
+- **Live drafts no longer move the book stamp:** each stroke made every device read its lists again.
+- **Labels:** gap 3 mm and 2 mm of space at the top, both typed where a label is printed (`LabelRoll`).
+  With 1 mm each label crept up about 1.8 mm on the shop's roll.
+- **Cost under a line** is read from the item's units again (lost in build 118).
+- **Ticked count** "n / m" beside the tick-all box.
+- **Web:** a dialog takes the cursor once, as it opens (it did after every key), and messages stand above
+  the lines, not beside them (`.slip-pane`).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

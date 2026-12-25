@@ -1,4 +1,5 @@
 import { receiptLayout } from './doc';
+import { howSaid } from './pay';
 import { printedUnit } from './stock';
 import type { Ink } from './types';
 /**
@@ -55,13 +56,13 @@ export function whatsappNumber(c: { phone?: string; phones?: string[]; whatsapp?
  */
 export function paymentAsText(
   slip: {
-    amount: number; at: string; note?: string;
+    amount: number; digital?: number; at: string; note?: string;
     customer?: { name: string; nameKn?: string } | null;
     balance?: number | null;
     before?: number | null;
   },
   shopName: string,
-  labels: { payTitle: string; received: string; balance: string; oldBalance: string; advance: string; note: string },
+  labels: { payTitle: string; received: string; balance: string; oldBalance: string; advance: string; note: string; cash: string; digital: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
   // No shop name to show (its box is empty): the message starts with the slip itself.
@@ -73,7 +74,7 @@ export function paymentAsText(
     const before = slip.before != null && Number.isFinite(slip.before) ? slip.before : (slip.balance as number) + slip.amount;
     out.push((before < 0 ? labels.advance : labels.oldBalance) + ': ' + rupees(Math.abs(before)));
   }
-  out.push(labels.received + ': ' + rupees(slip.amount));
+  out.push(labels.received + ': ' + rupees(slip.amount) + howText(slip.amount, slip.digital, labels, rupees));
   if (known) {
     const after = slip.balance as number;
     out.push((after < 0 ? labels.advance : labels.balance) + ': ' + rupees(Math.abs(after)));
@@ -83,13 +84,19 @@ export function paymentAsText(
   return out.join('\n');
 }
 
+/** " (Cash)", " (Digital)" or " (Cash ₹200 + Digital ₹300)" after an amount; '' when nobody said. */
+function howText(taken: number, digital: number | undefined, labels: { cash: string; digital: string }, rupees: (n: number) => string): string {
+  const how = howSaid(taken, digital, labels, rupees);
+  return how ? ' (' + how + ')' : '';
+}
+
 /**
  * A bill as plain text, for a wa.me link from the website (the tablet sends the picture).
  * Handwritten lines have no typed name and read as a dash.
  */
 export function billAsText(
   bill: {
-    no: number; at: string; total: number; paid: number; balance: number; showBalance: boolean; hideNames?: boolean;
+    no: number; at: string; total: number; paid: number; digital?: number; balance: number; showBalance: boolean; hideNames?: boolean;
     /** The shop's "show item rate under each item". Off (or missing): no "x rate", only the amount. */
     showRate?: boolean;
     /** The shop's receipt style; compact (per receiptLayout) sends "1)110, 2)170 · Total 280" on one line. */
@@ -99,7 +106,7 @@ export function billAsText(
     lines: { nameEn: string; nameKn: string; qty: number; rate: number; unit?: string; hidden?: boolean; ink?: Ink; moreInk?: Ink[] }[];
   },
   shopName: string,
-  labels: { bill: string; total: string; paid: string; balance: string },
+  labels: { bill: string; total: string; paid: string; balance: string; cash: string; digital: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
   const out = [...(shopName ? [shopName] : []), labels.bill + bill.no + ' · ' + new Date(bill.at).toLocaleString('en-IN'), ''];
@@ -109,7 +116,7 @@ export function billAsText(
     const runs = bill.lines.filter((x) => x.hidden !== true).map((l, i) => (i + 1) + ')' + plain(l.qty * l.rate));
     out.push(runs.join(', ') + ' · ' + labels.total + ' ' + plain(bill.total));
     if (bill.showBalance) {
-      out.push(labels.paid + ': ' + rupees(bill.paid), labels.balance + ': ' + rupees(bill.balance));
+      out.push(labels.paid + ': ' + rupees(bill.paid) + howText(bill.paid, bill.digital, labels, rupees), labels.balance + ': ' + rupees(bill.balance));
     }
     return out.join('\n');
   }
@@ -128,7 +135,7 @@ export function billAsText(
   });
   out.push('', labels.total + ': ' + rupees(bill.total));
   if (bill.showBalance) {
-    out.push(labels.paid + ': ' + rupees(bill.paid), labels.balance + ': ' + rupees(bill.balance));
+    out.push(labels.paid + ': ' + rupees(bill.paid) + howText(bill.paid, bill.digital, labels, rupees), labels.balance + ': ' + rupees(bill.balance));
   }
   return out.join('\n');
 }

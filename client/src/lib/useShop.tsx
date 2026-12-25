@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   tokenState,
   lineHasSomething, groupDraft, ungroupDraft, PAGE_SIZE,
-  DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, emptyDraft, isDraftEmpty, makeT,
+  DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, closeSaved, dateBalances, owedSince, undatedCustomers, moneyIn, ALL_DIGITAL, emptyDraft, isDraftEmpty, makeT,
   nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, parkedToTell, mergeStockTicks,
   LINK_RETRY_MS, createLinkWatch, retryDelay, msUntilMidnight, SCREEN_REFRESH_MS, type LoadState, roundLines, shouldAutoHide, visibleInactive, dismissInactive,
   type Bill, type BillLine, type Customer, type Draft, type Ink, type Item, type Lang,
@@ -94,7 +94,7 @@ function writeCache(cache: Cache): void {
  * value, and React has not re-rendered. Passing the fresh one is the only reliable way to bill
  * someone who was attached in the same click.
  */
-export type CommitOptions = { paid?: number; showBalance?: boolean; customer?: Customer | null };
+export type CommitOptions = { paid?: number; digital?: number; showBalance?: boolean; customer?: Customer | null };
 
 type Shop = {
   ready: boolean;
@@ -120,6 +120,8 @@ type Shop = {
   customer: Customer | null;
   /** Cash taken, as typed. Blank means the whole total. */
   paidInput: string;
+  /** How much of what was paid came digitally, as typed (build 121); the rest is cash. */
+  digitalInput: string;
   /** Whether the paid and balance lines print on this bill. */
   printBalance: boolean;
   /** Extra information about this sale, which prints under the totals. */
@@ -202,7 +204,8 @@ type Shop = {
   saveCustomer: (input: {
     id?: string; name: string; nameKn?: string; phone: string; address?: string; notes?: string;
   }) => Promise<Customer>;
-  setPaidInput: (value: string) => void;
+  /** What was paid and how, together (typePay, payInFull). */
+  setPay: (boxes: { paidInput: string; digitalInput: string }) => void;
   setPrintBalance: (value: boolean) => void;
   setNote: (value: string) => void;
   /** Item descriptions left off this bill's printout, preview and shares. */
@@ -338,6 +341,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const customerBalanceAt = active.customerBalanceAt;
   const customerDraft = active.typed;
   const paidInput = active.paidInput;
+  const digitalInput = active.digitalInput ?? '';
   const printBalance = active.printBalance;
   const note = active.note;
   const hideNames = active.hideNames === true;
@@ -373,7 +377,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    */
   useEffect(() => {
     if (quoteOnly && active.kind !== 'quotation' && !active.editsBill) {
-      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', printBalance: false, fromQuotation: undefined }));
+      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, fromQuotation: undefined }));
     }
   }, [quoteOnly, active.id, active.kind, active.editsBill, patchActive]);
   const quotationMode = active.kind === 'quotation';
@@ -394,15 +398,20 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     },
     [patchActive],
   );
-  const setCustomerState = useCallback(
-    (next: Customer | null) => patchActive((d) => (d.customer === next ? d : { ...d, customer: next })),
-    [patchActive],
-  );
-  const setCustomerBalanceAt = useCallback(
-    (next: string | null) =>
-      patchActive((d) => (d.customerBalanceAt === next ? d : { ...d, customerBalanceAt: next })),
-    [patchActive],
-  );
+  /** The day a customer's old balance is from, asked of the server and put on every open bill of theirs. */
+  const askBalanceDate = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const { balanceAt } = await api.getCustomer(id);
+      setParked((prev) => {
+        const list = dateBalances(prev.list, id, balanceAt);
+        return list === prev.list ? prev : { ...prev, list };
+      });
+      return true;
+    } catch (e) {
+      // Not a customer any more: nothing to ask again for.
+      return e instanceof ApiError && e.status === 404;
+    }
+  }, []);
   const setCustomerDraft = useCallback(
     (typed: { name: string; nameKn: string; phone: string }) =>
       patchActive((d) =>
@@ -411,8 +420,9 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           : { ...d, typed }),
     [patchActive],
   );
-  const setPaidInput = useCallback(
-    (value: string) => patchActive((d) => (d.paidInput === value ? d : { ...d, paidInput: value })),
+  const setPay = useCallback(
+    (boxes: { paidInput: string; digitalInput: string }) =>
+      patchActive((d) => (d.paidInput === boxes.paidInput && (d.digitalInput ?? '') === boxes.digitalInput ? d : { ...d, ...boxes })),
     [patchActive],
   );
   const setNote = useCallback(
@@ -446,22 +456,33 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
   /** Changing who the bill is for resets the payment, which belonged to the previous customer. */
   const setCustomer = useCallback((next: Customer | null) => {
-    setCustomerState(next);
-    setCustomerBalanceAt(null);
-    setPaidInput('');
-    setPrintBalanceState(false);
     /*
-     * When their balance was last added to, for the dated line on the slip. Asked for only when
-     * there is a balance to date, so attaching a settled customer still costs no request, and
-     * allowed to fail quietly: the line prints without the date rather than blocking a sale.
+     * The date of their old balance at once, from the day they were last in (build 121). It used to
+     * wait for the server alone, and an answer that came after moving to another bill, or never
+     * came, left "Old balance" without its date. The server still has the last word, below.
      */
-    if (next && next.balance > 0) {
-      void api
-        .getCustomer(next.id)
-        .then((detail) => setCustomerBalanceAt(detail.balanceAt))
-        .catch(() => undefined);
-    }
-  }, []);
+    patchActive((d) => ({
+      ...d, customer: next, customerBalanceAt: owedSince(next), paidInput: '', digitalInput: '', printBalance: false,
+    }));
+    if (next && next.balance > 0) void askBalanceDate(next.id);
+  }, [patchActive, askBalanceDate]);
+
+  /*
+   * Any open bill whose customer owes something and which still has no date for it -- parked by an
+   * older version, or taken while the line was down -- is asked about again until it has one.
+   */
+  const undated = undatedCustomers(parked.list);
+  useEffect(() => {
+    if (!signedIn || !undated) return undefined;
+    let alive = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const got = await Promise.all(undated.split(',').map(askBalanceDate));
+      if (alive && got.includes(false)) again = setTimeout(() => void ask(), 20_000);
+    };
+    void ask();
+    return () => { alive = false; clearTimeout(again); };
+  }, [undated, signedIn, askBalanceDate]);
 
   // Declared before the callbacks below, which need it for the messages they throw.
   /*
@@ -713,7 +734,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       // Nothing is paid on a quotation and no balance prints: those belong to a sale. A bill made
       // from a quotation, turned back, changes that quotation rather than making another.
       const back = d.editsQuotation ?? d.fromQuotation;
-      return { ...d, kind: 'quotation', paidInput: '', printBalance: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
+      return { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
     });
   }, [patchActive]);
 
@@ -779,6 +800,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         customerBalanceAt: balanceAt,
         typed: who ? { name: '', nameKn: '', phone: '' } : live.typed,
         paidInput: live.paidInput ?? '',
+        ...(live.digitalInput ? { digitalInput: live.digitalInput } : {}),
         note: live.note ?? '',
         ...(live.hideNames ? { hideNames: true } : {}),
         ...(live.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
@@ -860,6 +882,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         note: full.note ?? '',
         ...(full.hideNames ? { hideNames: true } : {}),
         paidInput: inFull ? '' : String(full.paid),
+        ...(full.digital ? { digitalInput: inFull && full.digital === full.paid ? ALL_DIGITAL : String(full.digital) } : {}),
         printBalance: full.showBalance,
         editsBill: {
           no: full.no,
@@ -883,7 +906,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     if (!reuse && parked.list.length >= MAX_PARKED) return false;
     // Fresh figures and the date their balance was last added to, for the slip; the profile's copy will do.
     let who = c;
-    let balanceAt: string | null = null;
+    let balanceAt: string | null = owedSince(c);
     try {
       const got = await api.getCustomer(c.id);
       who = got.customer;
@@ -895,6 +918,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       customerBalanceAt: balanceAt,
       typed: { name: '', nameKn: '', phone: '' },
       paidInput: '',
+      digitalInput: '',
       printBalance: false,
     });
     setParked((prev) => {
@@ -1231,14 +1255,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
             q = await api.createQuotation(payload);
           }
         }
-        setParked((prev) => {
-          if (prev.list.length <= 1) {
-            return { ...prev, list: prev.list.map((d) => (d.id === prev.activeId ? emptyDraft(d.id) : d)) };
-          }
-          const nextActive = afterClosing(prev.list, prev.activeId, prev.activeId);
-          const list = closeDraft(prev.list, prev.activeId, nextLineId('bill'));
-          return { list, activeId: list.some((d) => d.id === nextActive) ? nextActive : list[0]!.id };
-        });
+        setParked((prev) => closeSaved(prev, active, nextLineId('bill')));
         return quotationAsBill(q);
       }
       if (active.editsBill) {
@@ -1251,18 +1268,12 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           lines,
           ...(billTo ? { customerId: billTo.id } : {}),
           ...(options.paid == null ? {} : { paid: options.paid }),
+          ...(options.digital == null ? {} : { digital: options.digital }),
           showBalance: Boolean(options.showBalance && billTo),
           ...(hideNames ? { hideNames: true } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         });
-        setParked((prev) => {
-          if (prev.list.length <= 1) {
-            return { ...prev, list: prev.list.map((d) => (d.id === prev.activeId ? emptyDraft(d.id) : d)) };
-          }
-          const nextActive = afterClosing(prev.list, prev.activeId, prev.activeId);
-          const list = closeDraft(prev.list, prev.activeId, nextLineId('bill'));
-          return { list, activeId: list.some((d) => d.id === nextActive) ? nextActive : list[0]!.id };
-        });
+        setParked((prev) => closeSaved(prev, active, nextLineId('bill')));
         setBills((prev) => prev.map((b) => (b.no === edited.no ? edited : b)));
         void api.today().then(setToday).catch(() => undefined);
         return edited;
@@ -1271,6 +1282,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         lines,
         ...(billTo ? { customerId: billTo.id } : {}),
         ...(options.paid == null ? {} : { paid: options.paid }),
+        ...(options.digital == null ? {} : { digital: options.digital }),
         showBalance: Boolean(options.showBalance && billTo),
         ...(hideNames ? { hideNames: true } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
@@ -1298,21 +1310,19 @@ export function ShopProvider({ children }: { children: ReactNode }) {
        * there has to be something to write on. With others parked, closing takes the shopkeeper
        * back to one of those, which is where they were going anyway.
        */
-      setParked((prev) => {
-        if (prev.list.length <= 1) {
-          return { ...prev, list: prev.list.map((d) => (d.id === prev.activeId ? emptyDraft(d.id) : d)) };
-        }
-        const nextActive = afterClosing(prev.list, prev.activeId, prev.activeId);
-        const list = closeDraft(prev.list, prev.activeId, nextLineId('bill'));
-        return { list, activeId: list.some((d) => d.id === nextActive) ? nextActive : list[0]!.id };
-      });
+      setParked((prev) => closeSaved(prev, active, nextLineId('bill')));
       setBills((prev) => [bill, ...prev].slice(0, 100));
-      setToday((prev) => ({ count: prev.count + 1, total: round2(prev.total + bill.total) }));
+      const came = moneyIn([bill], []);
+      setToday((prev) => ({
+        count: prev.count + 1,
+        total: round2(prev.total + bill.total),
+        ...(prev.cash == null ? {} : { cash: round2(prev.cash + came.cash), digital: round2((prev.digital ?? 0) + came.digital) }),
+      }));
       // A customer who just bought something is no longer overdue a nudge.
       if (bill.customer) setInactive((prev) => prev.filter((c) => c.id !== bill.customer?.id));
       return bill;
     },
-    [cart, customer, note, hideNames, resetDraft, t, stockOn, active.draftId, active.kind, active.fromQuotation, active.editsBill],
+    [cart, customer, note, hideNames, resetDraft, t, stockOn, active],
   );
 
   const setBillHideNames = useCallback(async (no: number, hide: boolean) => {
@@ -1363,7 +1373,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart,
       cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, digitalInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
@@ -1371,13 +1381,13 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       stockOn, pickStockItem,
       drafts: parked.list, activeDraftId: parked.activeId, newBill, switchBill, closeBill,
       quotationMode, setQuotationMode, fromQuotation, billFromQuotation, openLiveDraft, editQuotation, editingQuotation, billForCustomer, editing, editBill, setEditDate,
-      customerBalanceAt, setCustomer, saveCustomer, setPaidInput, setPrintBalance, setNote,
+      customerBalanceAt, setCustomer, saveCustomer, setPay, setPrintBalance, setNote,
       customerDraft, setCustomerDraft,
       saveSettings, forgetEverything, dataVersion,
     }),
     [
       ready, signedIn, offline, loadState, refresh, settings, bills, today, cart, customer, inactive, dismissInactiveNow,
-      paidInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
+      paidInput, digitalInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       signIn, signOut, reload, refreshInactive,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,
       setLineName, setLineGiven, setLineHidden, addLineStrip, removeLineStrip, setLineMoreInk, setAllGiven,

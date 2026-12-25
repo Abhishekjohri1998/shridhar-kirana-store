@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { historyView, loadedFrom, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
+import { historyView, howSaid, loadedFrom, money, stamp, type Bill, type Payment, type Quotation } from '@shridhar/shared';
 import { api } from '../lib/api';
 import { BillDialog } from '../components/BillDialog';
 import { PaymentDialog } from '../components/PaymentDialog';
@@ -18,6 +18,11 @@ const rowKey = (r: Row) => (r.kind === 'bill' ? 'b' + r.bill.no : r.kind === 'pa
 export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) {
   const shop = useShop();
   const t = shop.t;
+  /** "Cash", "Digital" or both: how a bill or a payment was paid (build 121). */
+  const howOf = (taken: number, digital?: number): string => {
+    const how = howSaid(taken, digital, { cash: t('pay.cashWord'), digital: t('pay.digitalWord') }, money);
+    return how ? ' · ' + how : '';
+  };
   const [open, setOpen] = useState<Bill | null>(null);
   /** A payment tapped in the list (build 115): its details and slip. */
   const [openPay, setOpenPay] = useState<Payment | null>(null);
@@ -105,6 +110,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
             <Text style={styles.no}>{(p.kind === 'oldBalance' ? t('pay.oldRow') : t('pay.row')) + (p.customerName ? ' · ' + p.customerName : '')}</Text>
             <Text style={styles.when}>
               {stamp(p.at)}
+              {howOf(p.amount, p.digital)}
               {p.note ? ' · ' + p.note : ''}
               {p.cancelled ? ' · ' + t('pay.cancelled') : ''}
             </Text>
@@ -121,7 +127,7 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
           <Text style={styles.when}>
             {stamp(bill.at)} ·{' '}
             {bill.lines.length === 1 ? t('hist.oneItem') : t('hist.nItems', { n: bill.lines.length })}
-            {bill.cancelled ? ' · ' + t('hist.cancelled') : ''}
+            {bill.cancelled ? ' · ' + t('hist.cancelled') : howOf(bill.paid, bill.digital)}
           </Text>
         </View>
         {/* A cancelled bill shows no amount: it is not money the shop took. */}
@@ -150,6 +156,12 @@ export function HistoryScreen({ onOpenBill }: { onOpenBill?: () => void } = {}) 
         <Text style={styles.summaryCount}>
           {shop.today.count === 1 ? t('hist.oneBill') : t('hist.nBills', { n: shop.today.count })}
         </Text>
+        {/* What the drawer and the phone should each hold (build 121): bills and payments taken today. */}
+        {shop.today.cash != null ? (
+          <Text style={styles.summaryCount}>
+            {t('hist.moneyIn', { cash: money(shop.today.cash), digital: money(shop.today.digital ?? 0) })}
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.switchRow} accessibilityRole="tablist">
