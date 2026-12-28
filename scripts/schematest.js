@@ -134,6 +134,11 @@ function billDoc(lines) {
   check('and reads as carrying nothing', older.previousBalance === 0 && older.previousBalanceAt === null,
     JSON.stringify([older.previousBalance, older.previousBalanceAt]));
 
+  // The old balance left out of a bill (build 122): optional, and absent means it was in.
+  const without = new Bill({ ...billDoc(line), previousBalance: 370, balanceOut: true });
+  check('a bill that leaves the old balance out is valid', !without.validateSync());
+  check('and keeps the mark; one without it reads as none', without.balanceOut === true && older.balanceOut === undefined, JSON.stringify([without.balanceOut, older.balanceOut]));
+
   // Cancelling is a flag on the bill, so every bill written before the flag existed has to read
   // as live rather than as undefined.
   const voided = new Bill({ ...billDoc(line), cancelled: true, cancelledAt: '2026-09-07T10:00:00' });

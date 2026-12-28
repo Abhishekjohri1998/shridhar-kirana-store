@@ -853,7 +853,7 @@ function build114() {
   const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the category and groups the line, while the switch is on', src.includes('return groupRef.current ? groupDraft(next) : next;') && src.includes('...(category ? { category } : {}),'));
+    check(f + ': a pick keeps the category, and the line waits its turn to join its group', src.includes('groupWait.pick(l.itemId, Date.now());') && src.includes('...(category ? { category } : {}),'));
     check(f + ': typing over a picked line drops its category', src.includes('const { unit: _unit, stockItemId: _stock, category: _cat, ...plain } = existing;'));
   }
   for (const f of ['mobile/src/lib/useStockSuggest.ts', 'client/src/lib/useStockSuggest.ts']) {
@@ -1010,7 +1010,7 @@ function build117() {
   check('nothing to group: the same array', (() => { const a = [L('a'), L('b')]; return shared.groupLinesByCategory(a) === a; })());
   for (const f of ['mobile/src/lib/useShop.tsx', 'client/src/lib/useShop.tsx']) {
     const src = rd(f);
-    check(f + ': a pick keeps the whole bill grouped', src.includes('return groupRef.current ? groupDraft(next) : next;'));
+    check(f + ': when its turn comes the whole bill is grouped', src.includes('free.has(l.itemId)) ? groupDraft(d, held) : d') && src.includes('if (free.size === 0 || !groupRef.current) return;'));
     check(f + ': the switch moves the open bills at once, both ways', src.includes('!on ? ungroupDraft(d) :') && src.includes(': groupDraft(d)'));
     check(f + ': the balance lines are nobody\'s switch now', !src.includes('printBalanceTouched'));
   }
@@ -1317,7 +1317,106 @@ function build121() {
   check('the stock tab passes on the roll it is sent', rd('mobile/src/screens/StockScreen.tsx').includes('readLabelRoll(msg as'));
 }
 
+/** Build 122: one heading height, time to type a quantity, the old balance in the bill or out of it. */
+function build122() {
+  const rd = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+  const { GroupWait, GROUP_WAIT_MS, GROUP_BOX_MS, GROUP_LEFT_MS } = shared;
+
+  console.log('\nBuild 122: an item waits before it joins its group');
+  const set = (s) => [...s].sort();
+  const w = new GroupWait();
+  w.pick('a', 0);
+  eq('just picked: it stays', [set(w.turn(10).free), set(w.turn(10).held), w.turn(10).again], [[], ['a'], GROUP_WAIT_MS - 10]);
+  w.touch('a', 5000);
+  eq('its quantity typed: it waits from then again', [set(w.turn(GROUP_WAIT_MS + 100).free), w.turn(GROUP_WAIT_MS + 100).again], [[], 4900]);
+  w.pick('b', 6000);
+  const one = w.turn(5000 + GROUP_WAIT_MS);
+  eq('left alone long enough: it goes, and the next one still waits', [set(one.free), set(one.held), one.again], [['a'], ['b'], 1000]);
+  check('once gone it is not waiting', !w.has('a') && w.has('b') && w.any);
+  w.touch('z', 1);
+  check('a line that was never waiting does not start to', !w.has('z'));
+  w.box(true, 10000);
+  eq('the cursor in a quantity box: nothing moves', [set(w.turn(25000).free), w.turn(25000).again], [[], 10000 + GROUP_BOX_MS - 25000]);
+  w.touch('b', 28000);
+  eq('still typing there: longer', [set(w.turn(31000).free), w.turn(31000).again], [[], 28000 + GROUP_BOX_MS - 31000]);
+  w.box(false, 40000);
+  eq('leaving the box: a moment to reach the next one', [set(w.turn(40500).free), w.turn(40500).again], [[], GROUP_LEFT_MS - 500]);
+  eq('then it goes', [set(w.turn(40000 + GROUP_LEFT_MS).free), w.any, w.turn(50000).again], [['b'], false, null]);
+  const left = new GroupWait();
+  left.pick('c', 0); left.box(true, 100);
+  eq('a box left with the cursor in it does not hold the bill for ever', set(left.turn(100 + GROUP_BOX_MS).free), ['c']);
+  left.pick('d', 0); left.clear();
+  check('the switch moved by hand: nothing waits', !left.any);
+
+  const L = (itemId, category) => ({ itemId, nameEn: itemId, nameKn: '', qty: 1, rate: 1, ...(category ? { category } : {}) });
+  const ids = (l) => l.map((x) => x.itemId).join(' ');
+  const bill = [L('Star', 'Pan'), L('Rice', 'Dal'), L('Siddu', 'Pan'), L('Toor', 'Dal'), L('blank')];
+  eq('all grouped, none waiting', ids(shared.groupLinesByCategory(bill)), 'Star Siddu Rice Toor blank');
+  eq('one waiting keeps its place, the others group round it', ids(shared.groupLinesByCategory(bill, new Set(['Siddu']))), 'Star Rice Siddu Toor blank');
+  eq('the last one waiting', ids(shared.groupLinesByCategory(bill, new Set(['Toor']))), 'Star Siddu Rice Toor blank');
+  check('all waiting: the same array', shared.groupLinesByCategory(bill, new Set(['Star', 'Rice', 'Siddu', 'Toor'])) === bill);
+  const d = { ...shared.emptyDraft('t'), lines: bill };
+  check('a bill whose lines all wait is the same bill', shared.groupDraft(d, new Set(bill.map((l) => l.itemId))) === d);
+  eq('grouped while one waited, the written order comes back', ids(shared.ungroupDraft(shared.groupDraft(shared.groupDraft(d, new Set(['Siddu'])))).lines), ids(bill));
+  for (const app of ['mobile', 'client']) {
+    const src = rd(app + '/src/lib/useShop.tsx');
+    const pick = src.slice(src.indexOf('const pickStockItem = '), src.indexOf('const addBlankLine = '));
+    check(app + ': a pick does not move the line', !/groupDraft\(|groupLinesByCategory\(/.test(pick) && pick.includes('groupWait.pick(l.itemId, Date.now());'));
+    check(app + ': a quantity, rate or price typed gives it more time', (src.match(/groupWait\.touch\(existing\.itemId, Date\.now\(\)\);/g) ?? []).length === 4);
+    check(app + ': saved and printed in its group all the same', src.includes('const lines = linesForPaper(cart).filter(lineHasSomething)'));
+    const page = rd(app === 'mobile' ? 'mobile/src/screens/BillScreen.tsx' : 'client/src/pages/BillPage.tsx');
+    check(app + ': the preview too', page.includes('lines: roundLines(shop.linesForPaper(written),'));
+    check(app + ': every number box says when the cursor is in it', (page.match(/shop\.lineBox\(true\)/g) ?? []).length === 4 && (page.match(/shop\.lineBox\(false\)/g) ?? []).length === 4, String((page.match(/shop\.lineBox\((true|false)\)/g) ?? []).length));
+  }
+
+  console.log('\nBuild 122: the heading row keeps one height');
+  const tablet = rd('mobile/src/screens/BillScreen.tsx');
+  const css = rd('client/src/styles.css');
+  check('tablet: a fixed height, not padding round what is in it', /slipHead: \{[^}]*height: SLIP_HEAD_H,/.test(tablet) && !/slipHead: \{[^}]*paddingVertical/.test(tablet));
+  check('tablet: the count is laid over the ITEM cell', /tickCount: \{\n\s*position: 'absolute'/.test(tablet));
+  check('web: the same', /\.slip-head \{[^}]*height: 42px;/.test(css) && /\.tick-count \{\n\s*position: absolute;/.test(css) && /\.slip-head-desc \{[^}]*position: relative;/.test(css));
+
+  console.log('\nBuild 122: the old balance in the bill, or out of it');
+  const { keepsBalanceDate, payWithoutOld, owedSince } = shared;
+  eq('which bills leave its date alone', [
+    { total: 500, paid: 500 }, { balanceOut: true, total: 500, paid: 500 }, { balanceOut: true, total: 500, paid: 200 }, { balanceOut: true, total: 500, paid: 700 },
+  ].map(keepsBalanceDate), [false, true, false, false]);
+  const box = (paidInput = '', digitalInput = '') => ({ paidInput, digitalInput });
+  eq('paid in full with it: in full without it', payWithoutOld(box('1200'), 1200, 500), box('500'));
+  eq('the digital part kept, up to the bill', [payWithoutOld(box('1200', '300'), 1200, 500), payWithoutOld(box('1200', '1200'), 1200, 500)], [box('500', '300'), box('500', '500')]);
+  eq('nothing paid stays nothing paid', payWithoutOld(box(), 1200, 500), box());
+  eq('an amount typed stays as typed', payWithoutOld(box('300', '100'), 1200, 500), box('300', '100'));
+  const c = { balance: 700, lastVisit: '2026-12-28T10:00:00Z' };
+  eq('their last bill left it out: only the server knows the date', [owedSince(c), owedSince({ ...c, balanceOutAt: c.lastVisit }), owedSince({ ...c, balanceOutAt: '2026-12-20T10:00:00Z' })], [c.lastVisit, null, c.lastVisit]);
+  const out = { ...shared.emptyDraft('t'), balanceOut: true };
+  check('it lives through a restart, and goes to the other devices', shared.reviveDraft(JSON.parse(JSON.stringify(out))).balanceOut === true && shared.draftForDevices(out).balanceOut === true);
+  check('a bill with it in says nothing', !('balanceOut' in JSON.parse(JSON.stringify(shared.draftForDevices(shared.emptyDraft('t'))))));
+
+  const st = { shopName: 'S', footer: '', paper: '58mm', language: 'en' };
+  const b = { no: 1, at: '2026-12-28T10:00:00Z', lines: [{ itemId: 'a', nameEn: 'Rice', nameKn: '', qty: 1, rate: 500 }], total: 500, paid: 500, digital: 0, balance: 700, previousBalance: 700, previousBalanceAt: '2026-12-20T10:00:00Z', showBalance: false, balanceOut: true, customer: { id: 'c', name: 'R', phone: '' } };
+  const kv = (x) => shared.buildReceipt(x, st).rows.filter((r) => r.t === 'kv').map((r) => r.left + '|' + r.right);
+  const paidUp = kv(b);
+  check('on paper: TOTAL is this bill alone, then how it was paid', paidUp.some((l) => /^TOTAL\|.*500$/i.test(l)) && paidUp.includes('Paid (Cash)|500'), JSON.stringify(paidUp));
+  check('and nothing about the old balance', !paidUp.some((l) => /bal/i.test(l)), JSON.stringify(paidUp));
+  const part = kv({ ...b, paid: 200, balance: 1000 });
+  check('part unpaid: what is left of this bill', part.includes('Balance of this bill|300') && !part.some((l) => /1,?000|700/.test(l)), JSON.stringify(part));
+  check('in Kannada too', shared.receiptLabelsFor('kn').billLeft === 'ಈ ಬಿಲ್ ಬಾಕಿ');
+  check('a walk-in bill prints as it did', !kv({ ...b, balanceOut: undefined, customer: undefined }).some((l) => /^Paid/.test(l)));
+  const say = (x) => shared.billAsText({ ...x, showRate: true }, 'S', shared.receiptLabelsFor('en'));
+  check('in the WhatsApp text the same', say({ ...b, paid: 200, balance: 1000 }).includes('Balance of this bill: ₹300') && !/1,000|₹700/.test(say({ ...b, paid: 200, balance: 1000 })), say({ ...b, paid: 200 }));
+  for (const app of ['mobile', 'client']) {
+    const page = rd(app === 'mobile' ? 'mobile/src/screens/BillScreen.tsx' : 'client/src/pages/BillPage.tsx');
+    check(app + ': the button on the row, both ways', page.includes("oldOut ? t('sum.putOld') : t('sum.takeOld')") && page.includes('shop.setBalanceOut(!oldOut);'));
+    check(app + ': saved and previewed with the choice', (page.match(/\.\.\.\(oldOut \? \{ balanceOut: true \} : \{\}\),/g) ?? []).length === 2);
+    check(app + ': the bill asks for its own lines alone', page.includes('const showBalance = shop.printBalance && !oldOut;') && page.includes('(oldOut ? 0 : Math.max(walkIn, 0))'));
+    const src = rd(app + '/src/lib/useShop.tsx');
+    check(app + ': a new bill and an edited one send it', (src.match(/\.\.\.\(options\.balanceOut && billTo \? \{ balanceOut: true \} : \{\}\),/g) ?? []).length === 2);
+    check(app + ': another customer, or a quotation, starts with it in', (src.match(/balanceOut: undefined/g) ?? []).length === 4);
+  }
+}
+
 async function main() {
+  build122();
   build121();
   build120();
   build117();
@@ -1575,6 +1674,44 @@ async function main() {
     eq('a bill being written elsewhere does not make every device read the book again', (await call('/stamp')).body, stamp0);
     eq('it carries how it is being paid', (await call('/live/drafts?device=tab-B')).body.drafts.find((e) => e.draft.draftId === 'd_stamp').draft.digitalInput, '50');
     await call('/live/drafts/d_stamp?device=tab-A', 'DELETE');
+
+    console.log('\nThe old balance in the bill, or out of it (build 122)');
+    {
+      const ob2 = (await call('/customers', 'POST', { name: 'Balance Out', phone: '9000000782' })).body;
+      const obBill = async (rate, more) => { await sleep(15); return (await call('/bills', 'POST', { lines: [{ itemId: 'bo', qty: 1, rate }], customerId: ob2.id, ...more })).body; };
+      const obAt = async () => (await call('/customers/' + ob2.id)).body;
+      const first = await obBill(700, { paid: 0, showBalance: true });
+      const kept = await obBill(500, { paid: 500, showBalance: true, balanceOut: true });
+      eq('left out and paid: marked, and the balance does not print', [kept.balanceOut, kept.showBalance, kept.total, kept.balance, kept.previousBalance], [true, false, 500, 700, 700]);
+      let now = await obAt();
+      eq('the old balance keeps the date it had', [now.customer.balance, now.balanceAt], [700, first.at]);
+      eq('and the app is told to ask for it', shared.owedSince(now.customer), null);
+      const next2 = await obBill(100, { paid: 100, showBalance: true });
+      eq('the next bill prints that date', next2.previousBalanceAt, first.at);
+      check('that one had it in: nothing is written on the bill', !('balanceOut' in next2));
+      now = await obAt();
+      eq('and takes the balance to its own day', [now.balanceAt, shared.owedSince(now.customer) !== null], [next2.at, true]);
+      const part2 = await obBill(300, { paid: 100, balanceOut: true });
+      eq('left out but not all paid: they owe more from that day', [(await obAt()).customer.balance, (await obAt()).balanceAt], [900, part2.at]);
+      const over = await obBill(200, { paid: 500, balanceOut: true });
+      eq('more paid than the bill: money off the old balance that day', [(await obAt()).customer.balance, (await obAt()).balanceAt], [600, over.at]);
+      const flip = await obBill(50, { paid: 50, showBalance: true });
+      eq('in, by day', (await obAt()).balanceAt, flip.at);
+      const flipped = (await call('/bills/' + flip.no, 'PUT', { lines: [{ itemId: 'bo', qty: 1, rate: 50 }], customerId: ob2.id, paid: 50, showBalance: true, balanceOut: true })).body;
+      eq('edited to leave it out: marked', [flipped.balanceOut, flipped.showBalance], [true, false]);
+      eq('and the date goes back', [(await obAt()).balanceAt, shared.owedSince((await obAt()).customer)], [over.at, null]);
+      const back2 = (await call('/bills/' + flip.no, 'PUT', { lines: [{ itemId: 'bo', qty: 1, rate: 50 }], customerId: ob2.id, paid: 50, showBalance: true })).body;
+      eq('edited to put it in again', ['balanceOut' in back2, back2.showBalance, (await obAt()).balanceAt], [false, true, flip.at]);
+      await sleep(15);
+      const obPay = (await call('/customers/' + ob2.id + '/payments', 'POST', { amount: 100 })).body.payment;
+      eq('a payment moves it, as before', (await obAt()).balanceAt, obPay.at);
+      await call('/live/drafts/d_out', 'PUT', lv({ draft: { ...lv({}).draft, draftId: 'd_out', balanceOut: true } }));
+      eq('a bill open elsewhere carries the choice', (await call('/live/drafts?device=tab-B')).body.drafts.find((e) => e.draft.draftId === 'd_out').draft.balanceOut, true);
+      await call('/live/drafts/d_out?device=tab-A', 'DELETE');
+      const free = (await call('/customers', 'POST', { name: 'Owes Nothing', phone: '9000000783' })).body;
+      const none = (await call('/bills', 'POST', { lines: [{ itemId: 'bo', qty: 1, rate: 80 }], customerId: free.id, paid: 30, showBalance: true, balanceOut: true })).body;
+      eq('nothing owed: nothing to leave out, the balance prints as ever', ['balanceOut' in none, none.showBalance, (await call('/customers/' + free.id)).body.balanceAt], [false, true, none.at]);
+    }
 
     console.log('\nHidden lines reach the saved bill');
     const hid = (await call('/bills', 'POST', { lines: [

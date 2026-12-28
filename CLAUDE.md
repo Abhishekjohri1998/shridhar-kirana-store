@@ -340,6 +340,26 @@ Write mode.
 - **Web:** a dialog takes the cursor once, as it opens (it did after every key), and messages stand above
   the lines, not beside them (`.slip-pane`).
 
+**Build 122** (the shop's list of 28 Dec):
+- **Heading row:** one fixed height (`SLIP_HEAD_H`, web `.slip-head`), and the ticked count is laid over
+  the ITEM cell. Nothing put in that row may change its height or move ITEM.
+- **Group by waits:** a picked item stays where it is until 8 s after it was last touched (pick, quantity,
+  rate, unit, price), and nothing moves while the cursor is in a number box or a unit list is open (up to
+  20 s after the last key). `GroupWait` in `shared/src/groupWait.ts`; `groupWhenDue`, `lineBox` in both
+  `useShop.tsx`; `groupLinesByCategory(lines, held)` keeps waiting lines in their place.
+  - Print, Preview and Save do not wait: they use `linesForPaper`. The switch itself acts at once.
+  - A line can now move between a tap and an answer from stock: after any `await`, find it by itemId.
+- **Old balance in the bill or out of it:** Remove / Add on its row (`Draft.balanceOut`,
+  `Bill.balanceOut`; absent means in, the default for every bill). Out, the bill asks for its own lines
+  alone, on screen and paper ("Balance of this bill" when part is unpaid); what the customer owes in all
+  is worked out as ever.
+  - **Its date:** in, the balance takes the bill's day. Out, and the bill paid exactly, it keeps the date
+    it had (`keepsBalanceDate`, read by `lastSeen` in both stores and by `GET /customers/:id`). Out but
+    part unpaid, or paid over, the balance itself changed that day, so that day it is. Payments and
+    Update balance move it as before.
+  - `Customer.balanceOutAt` marks a last visit that did not move the date: `owedSince` then says nothing
+    and the server is asked (`Repo.balanceSince` when the newest hundred bills do not tell).
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

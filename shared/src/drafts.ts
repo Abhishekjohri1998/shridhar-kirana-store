@@ -28,6 +28,8 @@ export type Draft = {
   digitalInput?: string;
   /** The balance lines print: set by itself, whenever the customer owes or is left owing something. */
   printBalance: boolean;
+  /** The old balance is left out of this bill, by the button on its row (Bill.balanceOut). Absent: it is in. */
+  balanceOut?: boolean;
   /** The bill's own note, which prints under the totals. Travels with the bill like the payment. */
   note: string;
   /** Item descriptions left off the customer's copy (Bill.hideNames). Absent on older drafts. */
@@ -133,6 +135,7 @@ export function reviveDraft(raw: Draft): Draft {
     givenAt: raw.givenAt && typeof raw.givenAt === 'object' ? raw.givenAt : {},
     kind: raw.kind === 'quotation' ? 'quotation' : undefined,
     calc: raw.calc === true ? true : undefined,
+    balanceOut: raw.balanceOut === true ? true : undefined,
     fromQuotation: typeof raw.fromQuotation === 'number' && raw.fromQuotation > 0 ? raw.fromQuotation : undefined,
     editsQuotation: raw.kind === 'quotation' && typeof raw.editsQuotation === 'number' && raw.editsQuotation > 0 ? raw.editsQuotation : undefined,
     editsBill: raw.editsBill && typeof raw.editsBill.no === 'number' && raw.editsBill.no > 0 ? raw.editsBill : undefined,
@@ -152,10 +155,10 @@ function writtenOrder(d: Draft): string[] {
 
 /**
  * Group by, on: the bill's lines sorted by category, with the order they were written in kept
- * beside them (build 118). The same draft when nothing moves.
+ * beside them (build 118). The same draft when nothing moves. `held` lines stay put (GroupWait).
  */
-export function groupDraft(d: Draft): Draft {
-  const lines = groupLinesByCategory(d.lines);
+export function groupDraft(d: Draft, held?: ReadonlySet<string>): Draft {
+  const lines = groupLinesByCategory(d.lines, held);
   return lines === d.lines ? d : { ...d, order: writtenOrder(d), lines };
 }
 
@@ -271,6 +274,7 @@ export type LiveDraft = {
   typed: { name: string; nameKn: string; phone: string };
   paidInput: string;
   digitalInput?: string;
+  balanceOut?: boolean;
   note: string;
   hideNames?: boolean;
   lines: BillLine[];
@@ -299,6 +303,7 @@ export function draftForDevices(d: Draft): LiveDraft {
     typed: d.typed,
     paidInput: d.paidInput,
     ...(d.digitalInput ? { digitalInput: d.digitalInput } : {}),
+    ...(d.balanceOut ? { balanceOut: true } : {}),
     note: d.note,
     ...(d.hideNames ? { hideNames: true } : {}),
     lines,
@@ -479,10 +484,12 @@ export function closeSaved(
 
 /**
  * The day a customer's old balance is dated by, from what is already in hand: their newest bill or
- * payment, the same day the server gives as `balanceAt`. Null when nothing is owed.
+ * payment, the same day the server gives as `balanceAt`. Null when nothing is owed, and when their
+ * last bill left the old balance out (build 122): it keeps an earlier date, which only the server knows.
  */
-export function owedSince(c: Pick<Customer, 'balance' | 'lastVisit'> | null | undefined): string | null {
-  return c && c.balance > 0 ? c.lastVisit ?? null : null;
+export function owedSince(c: Pick<Customer, 'balance' | 'lastVisit' | 'balanceOutAt'> | null | undefined): string | null {
+  if (!c || !(c.balance > 0) || !c.lastVisit) return null;
+  return c.balanceOutAt && c.balanceOutAt >= c.lastVisit ? null : c.lastVisit;
 }
 
 /** A bill whose customer owes something and which does not know since when. A bill being edited keeps its own. */

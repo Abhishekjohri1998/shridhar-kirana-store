@@ -35,3 +35,4 @@ export * from './balance';
 export * from './qr';
 export * from './pages';
 export * from './pay';
+export * from './groupWait';

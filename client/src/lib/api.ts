@@ -117,7 +117,7 @@ export const api = {
   /** `clientId` is the draft's id: the same save sent twice gets the first bill back. */
   createBill: (
     payload: {
-      lines: BillLine[]; customerId?: string; paid?: number; digital?: number; showBalance?: boolean; note?: string;
+      lines: BillLine[]; customerId?: string; paid?: number; digital?: number; showBalance?: boolean; balanceOut?: boolean; note?: string;
       hideNames?: boolean; draftId?: string; clientId?: string; fromQuotation?: number;
     },
   ) =>
@@ -125,7 +125,7 @@ export const api = {
   /** A saved bill edited: the same body as a new one, bar the device's ids. */
   updateBill: (
     no: number,
-    payload: { lines: BillLine[]; customerId?: string; paid?: number; digital?: number; showBalance?: boolean; note?: string; hideNames?: boolean; at?: string },
+    payload: { lines: BillLine[]; customerId?: string; paid?: number; digital?: number; showBalance?: boolean; balanceOut?: boolean; note?: string; hideNames?: boolean; at?: string },
   ) =>
     request<Bill>('/bills/' + no, { method: 'PUT', body: JSON.stringify(payload) }, SAVE_TIMEOUT_MS),
   /** Quotations: estimates with their own numbers, never sales (see the server's routes). */

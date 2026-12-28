@@ -44,6 +44,16 @@ export function balanceAsOf(current: number, bills: BillLike[], payments: Paymen
   return round2(current - after);
 }
 
+/**
+ * Whether a bill leaves the date of what its customer owes as it was (build 122, the shop's rule: "if
+ * balance added take balance date on that day, if it is not added keep previous balance date"). Only
+ * a bill that left the old balance out and was paid itself, no less and no more: what is unpaid on it
+ * is added that day, and what is paid over comes off that day.
+ */
+export function keepsBalanceDate(b: { balanceOut?: boolean; total: number; paid: number }): boolean {
+  return b.balanceOut === true && b.paid === b.total;
+}
+
 export interface BalanceStep {
   /** What they owed on that day before this entry. */
   before: number;

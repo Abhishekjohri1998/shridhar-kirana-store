@@ -1,6 +1,6 @@
 import mongoose, { Schema, type Model } from 'mongoose';
 import {
-  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, customerMatches, itemNameKey, lastPriceOf, digitalPart, moneyIn, round2, roundToStep,
+  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, customerMatches, itemNameKey, lastPriceOf, digitalPart, keepsBalanceDate, moneyIn, round2, roundToStep,
   type Bill, type BillLine, type Customer, type Ink, type Payment, type Quotation, type Settings, type TodaySummary,
   type CustomerGift,
 } from '@shridhar/shared';
@@ -31,6 +31,7 @@ type CustomerDoc = {
   totalPaid: number;
   billCount: number;
   lastVisit: string | null;
+  balanceOutAt?: string;
   gifts?: CustomerGift[];
 };
 
@@ -106,6 +107,8 @@ const billSchema = new Schema<Bill>(
     cancelled: { type: Boolean, required: false, default: false },
     cancelledAt: { type: String, required: false, default: null },
     showBalance: { type: Boolean, required: true, default: false },
+    // The old balance left out of this bill (build 122). Optional, no default: absent means it was in.
+    balanceOut: { type: Boolean, required: false },
     // Optional, no default: absent means the names print. See Bill.hideNames.
     hideNames: { type: Boolean, required: false },
     note: { type: String, required: false, default: '' },
@@ -194,6 +197,8 @@ const customerSchema = new Schema<CustomerDoc>(
     totalPaid: { type: Number, required: true, default: 0 },
     billCount: { type: Number, required: true, default: 0 },
     lastVisit: { type: String, required: false, default: null },
+    // The visit whose bill left the old balance out (build 122). Optional, no default.
+    balanceOutAt: { type: String, required: false },
     // Diwali gifts, one per year (build 106). Optional, no default: absent until the first.
     gifts: {
       type: [new Schema({ year: { type: Number, required: true }, at: { type: String, required: true }, note: { type: String, required: false } }, { _id: false })],
@@ -375,12 +380,16 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
 
   /*
    * When a customer was last in (build 107): their newest bill or payment, the day their old
-   * balance became what it is. See the file store's copy.
+   * balance became what it is. See the file store's copy: a bill that left the old balance out and
+   * was paid itself (keepsBalanceDate) is passed over.
    */
   const lastSeen = async (customerId: string, notBill?: number): Promise<string | null> => {
     const [bill, payment] = await Promise.all([
       Bills.findOne(
-        { 'customer.id': customerId, cancelled: { $ne: true }, ...(notBill != null ? { no: { $ne: notBill } } : {}) },
+        {
+          'customer.id': customerId, cancelled: { $ne: true }, ...(notBill != null ? { no: { $ne: notBill } } : {}),
+          $or: [{ balanceOut: { $ne: true } }, { $expr: { $ne: ['$paid', '$total'] } }],
+        },
         { at: 1 },
       ).sort({ at: -1 }).lean(),
       Payments.findOne({ customerId, cancelled: { $ne: true } }, { at: 1 }).sort({ at: -1 }).lean(),
@@ -480,7 +489,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return lastPriceOf({ ...ask, customerId: undefined }, await newest(base));
     },
 
-    async createBill({ lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, draftId, clientId }) {
+    async createBill({ lines, customerId, paid, digital, showBalance, balanceOut, hideNames, note, roundTo, draftId, clientId }) {
       // A save already on file is answered with that bill, before any money moves.
       if (clientId && (await Bills.exists({ clientId }))) throw new DuplicateClientId(clientId);
       const exact = billTotal(lines);
@@ -490,9 +499,15 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       // Paid ahead: that much comes off this bill, so "paid in full" (no figure sent) is the rest.
       // Read before the $inc below, as previousBalanceAt is; the bill records what it used.
       let advance = 0;
+      /** The old balance left out of this bill: only when there is one. */
+      let out = false;
       if (customerId) {
         const had = await Customers.findOne({ id: customerId }).lean();
-        if (had) advance = advanceFor(customerBalance(strip(had as unknown as CustomerDoc)), total);
+        if (had) {
+          const owed = customerBalance(strip(had as unknown as CustomerDoc));
+          advance = advanceFor(owed, total);
+          out = balanceOut === true && owed > 0;
+        }
       }
       const takings = round2(paid ?? total - advance);
 
@@ -518,11 +533,12 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       if (customerId) {
         // Roll the running figures forward first, so the balance printed on the slip is the
         // balance after this bill.
+        const visit = new Date().toISOString();
         const updated = await Customers.findOneAndUpdate(
           { id: customerId },
           {
             $inc: { totalBilled: total, totalPaid: takings, billCount: 1 },
-            $set: { lastVisit: new Date().toISOString() },
+            $set: { lastVisit: visit, ...(keepsBalanceDate({ balanceOut: out, total, paid: takings }) ? { balanceOutAt: visit } : {}) },
           },
           { new: true },
         ).lean();
@@ -563,7 +579,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         balance,
         previousBalance,
         previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
-        showBalance: showBalance ?? false,
+        showBalance: out ? false : showBalance ?? false,
+        ...(out ? { balanceOut: true } : {}),
         ...(hideNames ? { hideNames: true } : {}),
         note: note ?? '',
         ...(roundOff !== 0 ? { roundOff } : {}),
@@ -603,7 +620,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       return bill;
     },
 
-    async editBill(no, { lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, at }) {
+    async editBill(no, { lines, customerId, paid, digital, showBalance, balanceOut, hideNames, note, roundTo, at }) {
       const doc = await Bills.findOne({ no }).lean();
       if (!doc) return 'missing';
       const bill = strip(doc as unknown as Bill);
@@ -630,6 +647,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         previousBalanceAt = customerId ? await lastSeen(customerId, no) : null;
       }
 
+      const out = balanceOut === true && fresh != null && previousBalance > 0;
+
       // An older app sends no split: the one the bill has stays, within what is now paid.
       const split = digital ?? bill.digital;
       const set: Record<string, unknown> = {
@@ -638,7 +657,8 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         balance: fresh ? round2(previousBalance + total - takings) : round2(total - takings),
         previousBalance,
         previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
-        showBalance: Boolean(showBalance && fresh),
+        showBalance: Boolean(showBalance && fresh && !out),
+        ...(out ? { balanceOut: true } : {}),
         note: note ?? '',
         roundTo: roundTo ?? 0,
         rev: (bill.rev ?? 1) + 1,
@@ -652,6 +672,7 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       const unset: Record<string, ''> = {};
       if (!fresh) unset.customer = '';
       if (!hideNames) unset.hideNames = '';
+      if (!out) unset.balanceOut = '';
       if (roundOff === 0) unset.roundOff = '';
       if (advance === 0) unset.advance = '';
       // Claimed on the revision it was read at: two edits racing cannot both land.
@@ -668,9 +689,16 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
         await Customers.updateOne({ id: oldId }, { $inc: { totalBilled: -bill.total, totalPaid: -bill.paid, billCount: -1 } });
       }
       if (fresh) {
+        // Another customer's bill is a visit of theirs now. And with the old balance left out, their
+        // balance may be older than their last visit: the server is asked for its date.
+        const at = same ? fresh.lastVisit : new Date().toISOString();
+        const visit = {
+          ...(same || !at ? {} : { lastVisit: at }),
+          ...(at && keepsBalanceDate({ balanceOut: out, total, paid: takings }) ? { balanceOutAt: at } : {}),
+        };
         await Customers.updateOne(
           { id: fresh.id },
-          { $inc: { totalBilled: total, totalPaid: takings, billCount: 1 }, ...(same ? {} : { $set: { lastVisit: new Date().toISOString() } }) },
+          { $inc: { totalBilled: total, totalPaid: takings, billCount: 1 }, ...(Object.keys(visit).length ? { $set: visit } : {}) },
         );
       }
       return strip(claimed as unknown as Bill);
@@ -1056,6 +1084,10 @@ export async function createMongoRepo(uri: string): Promise<Repo> {
       // By _id too, so two taken in the same minute keep one order from page to page.
       const docs = await Payments.find(customerId ? { customerId } : {}).sort({ at: -1, _id: -1 }).skip(skip).limit(limit).lean();
       return docs.map((d) => strip(d as unknown as Payment));
+    },
+
+    balanceSince(customerId) {
+      return lastSeen(customerId);
     },
 
     async oldBalances(customerId) {

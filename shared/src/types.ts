@@ -145,6 +145,12 @@ export type Bill = {
   /** Whether the paid and balance lines print. The shop wants this optional per bill. */
   showBalance: boolean;
   /**
+   * The old balance was left out of this bill (build 122): it asks for its own lines alone, and the
+   * old balance goes on with the date it had. Only on a customer's bill who owed something; absent
+   * means the old balance was in, as on every bill before.
+   */
+  balanceOut?: boolean;
+  /**
    * Leave each line's description (typed name or handwriting) off what the customer gets: the
    * slip, the preview, the shared picture and the WhatsApp text. Each line prints as its number
    * and price only (no quantity, unit or rate); totals still print. The shop's own screens keep showing the names. Absent means shown.
@@ -297,6 +303,8 @@ export type Customer = {
   billCount: number;
   /** ISO timestamp of their most recent bill, or null if they have none yet. */
   lastVisit: string | null;
+  /** The `lastVisit` whose bill left the old balance out and was paid (build 122): the balance is older than that. */
+  balanceOutAt?: string;
   /** The Diwali gifts they were given, one per year (build 106). Absent until the first. */
   gifts?: CustomerGift[];
   /**

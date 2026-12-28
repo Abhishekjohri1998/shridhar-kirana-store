@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
-  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, liteBill, customerMatches, lastPriceOf, digitalPart, moneyIn, round2, roundToStep,
+  DEFAULT_SETTINGS, migrateSettings, advanceFor, billTotal, liteBill, customerMatches, lastPriceOf, digitalPart, keepsBalanceDate, moneyIn, round2, roundToStep,
   type Bill, type Customer, type Item, type Payment, type Quotation, type Settings, type TodaySummary,
   type CustomerGift,
 } from '@shridhar/shared';
@@ -33,6 +33,7 @@ type CustomerRow = {
   totalPaid: number;
   billCount: number;
   lastVisit: string | null;
+  balanceOutAt?: string;
   gifts?: CustomerGift[];
 };
 
@@ -96,12 +97,13 @@ export async function createFileRepo(dir: string): Promise<Repo> {
   /*
    * When a customer was last in (build 107): their newest bill or payment, which is the day their
    * old balance became what it is. It dates the "Old bal." line; it used to be the newest unpaid
-   * bill, which stayed on an old date after they came in and paid.
+   * bill, which stayed on an old date after they came in and paid. A bill the old balance was left
+   * out of, and which was paid itself, does not count: the balance keeps the date it had (build 122).
    */
   const lastSeen = (customerId: string, notBill?: number): string | null => {
     let at: string | null = null;
     for (const b of db.bills) {
-      if (b.customer?.id === customerId && !b.cancelled && b.no !== notBill && (at == null || b.at > at)) at = b.at;
+      if (b.customer?.id === customerId && !b.cancelled && b.no !== notBill && !keepsBalanceDate(b) && (at == null || b.at > at)) at = b.at;
     }
     for (const p of db.payments ?? []) {
       if (p.customerId === customerId && !p.cancelled && (at == null || p.at > at)) at = p.at;
@@ -150,7 +152,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       return lastPriceOf(ask, db.bills);
     },
 
-    createBill({ lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, draftId, clientId }: NewBill) {
+    createBill({ lines, customerId, paid, digital, showBalance, balanceOut, hideNames, note, roundTo, draftId, clientId }: NewBill) {
       return serial(async () => {
         // Checked inside the queue, so two copies of one save racing each other cannot both pass.
         if (clientId && db.bills.some((b) => b.clientId === clientId)) throw new DuplicateClientId(clientId);
@@ -161,6 +163,8 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         let row: CustomerRow | undefined;
         let previousBalance = 0;
         let previousBalanceAt: string | null = null;
+        /** The old balance left out of this bill: only when there is one. */
+        let out = false;
         if (customerId) row = db.customers.find((c) => c.id === customerId);
         // Paid ahead: that much comes off this bill, so "paid in full" is the rest.
         const advance = row ? advanceFor(customerBalance(row), total) : 0;
@@ -179,6 +183,8 @@ export async function createFileRepo(dir: string): Promise<Repo> {
             row.totalPaid = round2(row.totalPaid + takings);
             row.billCount += 1;
             row.lastVisit = new Date().toISOString();
+            out = balanceOut === true && previousBalance > 0;
+            if (keepsBalanceDate({ balanceOut: out, total, paid: takings })) row.balanceOutAt = row.lastVisit;
           }
         }
 
@@ -200,7 +206,8 @@ export async function createFileRepo(dir: string): Promise<Repo> {
           balance: row ? customerBalance(row) : round2(total - takings),
           previousBalance,
           previousBalanceAt: previousBalance === 0 ? null : previousBalanceAt,
-          showBalance: showBalance ?? false,
+          showBalance: out ? false : showBalance ?? false,
+          ...(out ? { balanceOut: true } : {}),
           ...(hideNames ? { hideNames: true } : {}),
           note: note ?? '',
           ...(roundOff !== 0 ? { roundOff } : {}),
@@ -215,7 +222,7 @@ export async function createFileRepo(dir: string): Promise<Repo> {
       });
     },
 
-    editBill(no, { lines, customerId, paid, digital, showBalance, hideNames, note, roundTo, at }) {
+    editBill(no, { lines, customerId, paid, digital, showBalance, balanceOut, hideNames, note, roundTo, at }) {
       return serial(async () => {
         const bill = db.bills.find((b) => b.no === no);
         if (!bill) return 'missing';
@@ -261,7 +268,11 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         bill.balance = row ? round2(previousBalance + total - takings) : round2(total - takings);
         bill.previousBalance = previousBalance;
         bill.previousBalanceAt = previousBalance === 0 ? null : previousBalanceAt;
-        bill.showBalance = Boolean(showBalance && row);
+        const out = balanceOut === true && row != null && previousBalance > 0;
+        if (out) bill.balanceOut = true; else delete bill.balanceOut;
+        bill.showBalance = Boolean(showBalance && row && !out);
+        // Their balance may be older than their last visit now: the server is asked for its date.
+        if (row?.lastVisit && keepsBalanceDate({ balanceOut: out, total, paid: takings })) row.balanceOutAt = row.lastVisit;
         if (hideNames) bill.hideNames = true; else delete bill.hideNames;
         bill.note = note ?? '';
         if (roundOff !== 0) bill.roundOff = roundOff; else delete bill.roundOff;
@@ -524,6 +535,10 @@ export async function createFileRepo(dir: string): Promise<Repo> {
         .sort((a, b) => b.at.localeCompare(a.at))
         .slice(skip, skip + limit)
         .map((p) => ({ ...p }));
+    },
+
+    async balanceSince(customerId) {
+      return lastSeen(customerId);
     },
 
     async oldBalances(customerId) {

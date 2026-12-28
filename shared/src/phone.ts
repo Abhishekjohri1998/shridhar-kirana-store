@@ -96,7 +96,7 @@ function howText(taken: number, digital: number | undefined, labels: { cash: str
  */
 export function billAsText(
   bill: {
-    no: number; at: string; total: number; paid: number; digital?: number; balance: number; showBalance: boolean; hideNames?: boolean;
+    no: number; at: string; total: number; paid: number; digital?: number; balance: number; showBalance: boolean; balanceOut?: boolean; hideNames?: boolean;
     /** The shop's "show item rate under each item". Off (or missing): no "x rate", only the amount. */
     showRate?: boolean;
     /** The shop's receipt style; compact (per receiptLayout) sends "1)110, 2)170 · Total 280" on one line. */
@@ -106,18 +106,24 @@ export function billAsText(
     lines: { nameEn: string; nameKn: string; qty: number; rate: number; unit?: string; hidden?: boolean; ink?: Ink; moreInk?: Ink[] }[];
   },
   shopName: string,
-  labels: { bill: string; total: string; paid: string; balance: string; cash: string; digital: string },
+  labels: { bill: string; total: string; paid: string; balance: string; cash: string; digital: string; billLeft?: string },
 ): string {
   const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
+  // What was paid and what is left: of all they owe, or of this bill alone when the old balance was left out of it.
+  const paidLines = (): string[] => {
+    if (!bill.showBalance && !bill.balanceOut) return [];
+    const paid = labels.paid + ': ' + rupees(bill.paid) + howText(bill.paid, bill.digital, labels, rupees);
+    if (bill.showBalance) return [paid, labels.balance + ': ' + rupees(bill.balance)];
+    const own = Math.round((bill.total - bill.paid) * 100) / 100;
+    return own > 0 ? [paid, (labels.billLeft ?? labels.balance) + ': ' + rupees(own)] : [paid];
+  };
   const out = [...(shopName ? [shopName] : []), labels.bill + bill.no + ' · ' + new Date(bill.at).toLocaleString('en-IN'), ''];
   const layout = receiptLayout(bill, bill);
   if (layout === 'compact') {
     const plain = (n: number) => String(Math.round(n * 100) / 100);
     const runs = bill.lines.filter((x) => x.hidden !== true).map((l, i) => (i + 1) + ')' + plain(l.qty * l.rate));
     out.push(runs.join(', ') + ' · ' + labels.total + ' ' + plain(bill.total));
-    if (bill.showBalance) {
-      out.push(labels.paid + ': ' + rupees(bill.paid) + howText(bill.paid, bill.digital, labels, rupees), labels.balance + ': ' + rupees(bill.balance));
-    }
+    out.push(...paidLines());
     return out.join('\n');
   }
   // Hidden lines stay off the text as they stay off the paper; the total still counts them.
@@ -134,8 +140,6 @@ export function billAsText(
     out.push(name + ' ' + l.qty + (printedUnit(l) ? ' ' + printedUnit(l) : '') + ' × ' + rupees(l.rate) + ' = ' + rupees(l.qty * l.rate));
   });
   out.push('', labels.total + ': ' + rupees(bill.total));
-  if (bill.showBalance) {
-    out.push(labels.paid + ': ' + rupees(bill.paid) + howText(bill.paid, bill.digital, labels, rupees), labels.balance + ': ' + rupees(bill.balance));
-  }
+  out.push(...paidLines());
   return out.join('\n');
 }

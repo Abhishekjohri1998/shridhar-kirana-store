@@ -4,7 +4,7 @@ import {
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  lineHasSomething, groupDraft, ungroupDraft, PAGE_SIZE,
+  lineHasSomething, groupDraft, groupLinesByCategory, categoryKey, GroupWait, ungroupDraft, PAGE_SIZE,
   DEFAULT_SETTINGS, MAX_PARKED, afterClosing, billTotal, closeDraft, closeSaved, dateBalances, owedSince, undatedCustomers, moneyIn, ALL_DIGITAL, emptyDraft, isDraftEmpty, makeT,
   nextLineId, receiptLabelsFor, receiptLangOf, editedBillDate, type EditTarget, reviveDraft, round2, rateForTotal, draftForStock, parkedToTell, mergeStockTicks,
   coldStart, acceptStockToken, tokenState,
@@ -105,7 +105,7 @@ type Cache = { settings: Settings; bills?: Bill[]; today?: TodaySummary };
  * value, and React has not re-rendered. Passing the fresh one is the only reliable way to bill
  * someone who was attached in the same click.
  */
-export type CommitOptions = { paid?: number; digital?: number; showBalance?: boolean; customer?: Customer | null };
+export type CommitOptions = { paid?: number; digital?: number; showBalance?: boolean; balanceOut?: boolean; customer?: Customer | null };
 
 type Shop = {
   /** False until the saved address and session have been read off the device. */
@@ -238,6 +238,13 @@ type Shop = {
   saveCustomer: (input: CustomerInput) => Promise<Customer>;
   /** What was paid and how, together (typePay, payInFull). */
   setPay: (boxes: { paidInput: string; digitalInput: string }) => void;
+  /** The old balance is left out of this bill (build 122), and the button that puts it in or takes it off. */
+  balanceOut: boolean;
+  setBalanceOut: (out: boolean) => void;
+  /** The cursor is in a quantity, rate or price box, or has left it: nothing on the bill moves meanwhile. */
+  lineBox: (inside: boolean) => void;
+  /** The lines as they will be saved and printed: in their groups, also one that is still waiting to join its own. */
+  linesForPaper: (lines: BillLine[]) => BillLine[];
   setPrintBalance: (value: boolean) => void;
   setNote: (value: string) => void;
   /** Item descriptions left off this bill's printout, preview and shares. */
@@ -401,6 +408,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const customerDraft = active.typed;
   const paidInput = active.paidInput;
   const digitalInput = active.digitalInput ?? '';
+  const balanceOut = active.balanceOut === true;
   const printBalance = active.printBalance;
   const note = active.note;
   const hideNames = active.hideNames === true;
@@ -416,12 +424,42 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const groupRef = useRef(groupOn);
   groupRef.current = groupOn;
   /*
+   * An item joins its group a few seconds after it was last touched, not as it is picked (build 122,
+   * GroupWait): there has to be time to type its quantity. Looked at again whenever a bill changes,
+   * and when the next line's time is up.
+   */
+  const groupWait = useRef(new GroupWait()).current;
+  const groupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const groupWhenDue = useCallback(() => {
+    clearTimeout(groupTimer.current);
+    if (!groupWait.any) return;
+    const { free, held, again } = groupWait.turn(Date.now());
+    if (again != null) groupTimer.current = setTimeout(groupWhenDue, again + 20);
+    if (free.size === 0 || !groupRef.current) return;
+    setParked((prev) => {
+      const list = prev.list.map((d) => (d.lines.some((l) => free.has(l.itemId)) ? groupDraft(d, held) : d));
+      return list.every((d, i) => d === prev.list[i]) ? prev : { ...prev, list };
+    });
+  }, [groupWait]);
+  useEffect(() => { groupWhenDue(); }, [parked, groupWhenDue]);
+  useEffect(() => () => clearTimeout(groupTimer.current), []);
+  const lineBox = useCallback((inside: boolean) => {
+    groupWait.box(inside, Date.now());
+    groupWhenDue();
+  }, [groupWait, groupWhenDue]);
+  const linesForPaper = useCallback(
+    (lines: BillLine[]) => (groupRef.current && lines.some((l) => groupWait.has(l.itemId)) ? groupLinesByCategory(lines) : lines),
+    [groupWait],
+  );
+  /*
    * Every open bill follows the switch at once (build 118): on, its lines go into their groups;
    * off, they return to the order they were written in. A saved bill being edited in another tab
    * is left as it was saved unless it is the one on screen.
    */
   const setGroupOn = useCallback((on: boolean) => {
     setGroupOnState(on);
+    // Asked for by hand: every line at once, none waits.
+    groupWait.clear();
     void AsyncStorage.setItem(GROUP_KEY, on ? '1' : '0').catch(() => undefined);
     setParked((prev) => {
       const list = prev.list.map((d) => (!on ? ungroupDraft(d) : d.editsBill && d.id !== prev.activeId ? d : groupDraft(d)));
@@ -438,7 +476,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    */
   useEffect(() => {
     if (quoteOnly && active.kind !== 'quotation' && !active.editsBill) {
-      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, fromQuotation: undefined }));
+      patchActive((d) => (d.kind === 'quotation' || d.editsBill ? d : { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, balanceOut: undefined, fromQuotation: undefined }));
     }
   }, [quoteOnly, active.id, active.kind, active.editsBill, patchActive]);
   const quotationMode = active.kind === 'quotation';
@@ -484,6 +522,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const setPay = useCallback(
     (boxes: { paidInput: string; digitalInput: string }) =>
       patchActive((d) => (d.paidInput === boxes.paidInput && (d.digitalInput ?? '') === boxes.digitalInput ? d : { ...d, ...boxes })),
+    [patchActive],
+  );
+  const setBalanceOut = useCallback(
+    (out: boolean) => patchActive((d) => ((d.balanceOut === true) === out ? d : { ...d, balanceOut: out ? true : undefined })),
     [patchActive],
   );
   const setNote = useCallback(
@@ -617,7 +659,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
      * came, left "Old balance" without its date. The server still has the last word, below.
      */
     patchActive((d) => ({
-      ...d, customer: next, customerBalanceAt: owedSince(next), paidInput: '', digitalInput: '', printBalance: false,
+      ...d, customer: next, customerBalanceAt: owedSince(next), paidInput: '', digitalInput: '', printBalance: false, balanceOut: undefined,
     }));
     if (next && next.balance > 0) void askBalanceDate(next.id);
   }, [patchActive, askBalanceDate]);
@@ -656,7 +698,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       // Nothing is paid on a quotation and no balance prints: those belong to a sale. A bill made
       // from a quotation, turned back, changes that quotation rather than making another.
       const back = d.editsQuotation ?? d.fromQuotation;
-      return { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
+      return { ...d, kind: 'quotation', paidInput: '', digitalInput: '', printBalance: false, balanceOut: undefined, fromQuotation: undefined, ...(back ? { editsQuotation: back } : {}) };
     });
   }, [patchActive]);
 
@@ -723,6 +765,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         typed: who ? { name: '', nameKn: '', phone: '' } : live.typed,
         paidInput: live.paidInput ?? '',
         ...(live.digitalInput ? { digitalInput: live.digitalInput } : {}),
+        ...(live.balanceOut ? { balanceOut: true } : {}),
         note: live.note ?? '',
         ...(live.hideNames ? { hideNames: true } : {}),
         ...(live.kind === 'quotation' ? { kind: 'quotation' as const } : {}),
@@ -806,6 +849,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         paidInput: inFull ? '' : String(full.paid),
         ...(full.digital ? { digitalInput: inFull && full.digital === full.paid ? ALL_DIGITAL : String(full.digital) } : {}),
         printBalance: full.showBalance,
+        ...(full.balanceOut ? { balanceOut: true } : {}),
         editsBill: {
           no: full.no,
           at: full.at,
@@ -842,6 +886,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       paidInput: '',
       digitalInput: '',
       printBalance: false,
+      balanceOut: undefined,
     });
     setParked((prev) => {
       if (reuse && prev.list.some((d) => d.id === prev.activeId)) {
@@ -1330,6 +1375,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       const existing = next[index];
       if (!existing) return prev;
       next[index] = { ...existing, qty };
+      groupWait.touch(existing.itemId, Date.now());
       return next;
     });
   }, []);
@@ -1353,6 +1399,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       const existing = next[index];
       if (!existing) return prev;
       next[index] = { ...existing, rate };
+      groupWait.touch(existing.itemId, Date.now());
       return next;
     });
   }, []);
@@ -1363,6 +1410,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       if (!existing || !(qty > 0) || (existing.qty === qty && existing.rate === rate)) return prev;
       const next = [...prev];
       next[index] = { ...existing, qty, rate };
+      groupWait.touch(existing.itemId, Date.now());
       return next;
     });
   }, []);
@@ -1374,6 +1422,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       if (!existing) return prev;
       const qty = existing.qty > 0 ? existing.qty : 1;
       next[index] = { ...existing, qty, rate: rateForTotal(total, qty) };
+      groupWait.touch(existing.itemId, Date.now());
       return next;
     });
   }, []);
@@ -1481,11 +1530,11 @@ export function ShopProvider({ children }: { children: ReactNode }) {
    * Typing over the name afterwards lets go of the pick -- see setLineName.
    */
   /*
-   * A stock item brings its category, and the line then goes beside the others of that category
-   * (groupLineByCategory): moved only when its category is new to it, so a unit change or the same
+   * A stock item brings its category, and the line then goes beside the others of that category, a
+   * few seconds later (GroupWait): only when its category is new to it, so a unit change or the same
    * item again never moves it. A pick with no stock id (NOS) drops the category, and never moves.
-   * Callers do anything else they do to this line BY INDEX before this, never after: once moved,
-   * the index is another line's (useStockSuggest's pick sets a typed quantity first).
+   * Callers do anything else they do to this line BY INDEX before this, never after, and find it by
+   * itemId from then on: once it moves, the index is another line's.
    */
   const pickStockItem = useCallback((index: number, pick: StockPick) => {
     patchActive((d) => {
@@ -1504,12 +1553,17 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         rate: pick.rate,
         lastMode: 'text',
       };
-      // The whole bill, not only this line (build 117): lines there before Group by was on, or
-      // brought from a quotation or another device, join their groups too.
-      const next = { ...d, lines };
-      return groupRef.current ? groupDraft(next) : next;
+      /*
+       * It stays where it is for now (build 122): the quantity comes next. groupWhenDue then groups the
+       * whole bill, not only this line (build 117), so lines there before Group by was on, or brought
+       * from a quotation or another device, join their groups too. The same item again, or its unit
+       * changed, is in its group already.
+       */
+      if (category && categoryKey(category) !== categoryKey(before)) groupWait.pick(l.itemId, Date.now());
+      else groupWait.touch(l.itemId, Date.now());
+      return { ...d, lines };
     });
-  }, [patchActive]);
+  }, [patchActive, groupWait]);
 
   /** An empty line at the foot of the slip, so there is always somewhere to write next. */
   const addBlankLine = useCallback(() => {
@@ -1531,7 +1585,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       // scaffolding, not something the customer bought, so it never reaches the printer.
       // An added line of writing nobody wrote on is an empty strip, which the server rightly
       // refuses as ink -- so it is dropped here, and the bill saves.
-      const lines = cart.filter(lineHasSomething).map((l) => {
+      const lines = linesForPaper(cart).filter(lineHasSomething).map((l) => {
         if (!l.moreInk) return l;
         const { moreInk, ...rest } = l;
         const used = moreInk.filter((i) => i.strokes.length > 0);
@@ -1583,6 +1637,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           ...(options.paid == null ? {} : { paid: options.paid }),
           ...(options.digital == null ? {} : { digital: options.digital }),
           showBalance: Boolean(options.showBalance && billTo),
+          ...(options.balanceOut && billTo ? { balanceOut: true } : {}),
           ...(hideNames ? { hideNames: true } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         });
@@ -1597,6 +1652,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         ...(options.paid == null ? {} : { paid: options.paid }),
         ...(options.digital == null ? {} : { digital: options.digital }),
         showBalance: Boolean(options.showBalance && billTo),
+        ...(options.balanceOut && billTo ? { balanceOut: true } : {}),
         ...(hideNames ? { hideNames: true } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         // So stock can swap the live draft on its worker screen for this bill, ticks and all.
@@ -1634,7 +1690,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       if (bill.customer) setInactive((prev) => prev.filter((c) => c.id !== bill.customer?.id));
       return bill;
     },
-    [cart, customer, note, hideNames, resetDraft, t, stockOn, active],
+    [cart, customer, note, hideNames, resetDraft, t, stockOn, active, linesForPaper],
   );
 
   const setBillHideNames = useCallback(async (no: number, hide: boolean) => {
@@ -1688,7 +1744,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, serverUrl, signedIn, locked, offline, loadState, refresh,
       settings, bills, today, cart, cartTotal: roundedCart, cartRoundOff: 0, setLineHidden,
-      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, digitalInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
+      customer, inactive, dismissInactive: dismissInactiveNow, paidInput, digitalInput, balanceOut, setBalanceOut, lineBox, linesForPaper, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames,
       lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken: locked ? null : stockToken, stockOnly, signInPerson, switchUser, pinMode, setPinMode, keepStockToken, renewStockToken,
@@ -1703,7 +1759,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, serverUrl, signedIn, locked, offline, loadState, refresh, settings, bills, today, cart,
-      customer, inactive, dismissInactiveNow, paidInput, digitalInput, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
+      customer, inactive, dismissInactiveNow, paidInput, digitalInput, balanceOut, setBalanceOut, lineBox, linesForPaper, printBalance, note, hideNames, setHideNames, calcOn, setCalcOn, groupOn, setGroupOn, quoteOnly, setQuoteOnly, setBillHideNames, lang, t, receiptLabels,
       saveServerUrl, signIn, unlock, signOut, forgetServer, reload, refreshInactive,
       person, stockToken, stockOnly, signInPerson, switchUser, pinMode, keepStockToken, renewStockToken,
       addItemToCart, addLooseLine, addCalcLine, dropCalcLine, setLineQty, setLineInk, addBlankLine, setLineRate, setLineTotal, setLineSale, removeLine, clearCart, commitBill,

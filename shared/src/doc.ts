@@ -803,6 +803,13 @@ export function buildReceipt(
       ...pay.split.map((r): Row => ({ t: 'kv', left: r.left, right: r.right, size: 20 })),
       { t: 'kv', left: pay.left.left, right: pay.left.right, size: 26, bold: true },
     );
+  } else if (bill.balanceOut === true) {
+    // The old balance was left out: what was paid for this bill, and what is left of this bill alone.
+    rows.push(
+      { t: 'kv', left: pay.paid.left, right: pay.paid.right, size: 22 },
+      ...pay.split.map((r): Row => ({ t: 'kv', left: r.left, right: r.right, size: 20 })),
+      ...(pay.own ? [{ t: 'kv', left: pay.own.left, right: pay.own.right, size: 26, bold: true } as Row] : []),
+    );
   }
 
   /**
@@ -853,6 +860,8 @@ export function paymentRows(bill: Bill, labels: ReceiptLabels): {
   /** Cash and Digital under Paid, when it came both ways. */
   split: PayRow[];
   left: PayRow;
+  /** Left of this bill alone, on one the old balance was left out of (build 122); null when it is paid. */
+  own: PayRow | null;
 } {
   const how = howPaid(bill.paid, bill.digital, labels);
   const carried = carriedBalance(bill.showBalance, bill.previousBalance);
@@ -867,6 +876,9 @@ export function paymentRows(bill: Bill, labels: ReceiptLabels): {
     paid: { left: labels.paid + how.beside, right: money(bill.paid) },
     split: how.under,
     left: { left: labels.left, right: money(bill.balance) },
+    own: bill.balanceOut === true && round2(bill.total - bill.paid) > 0
+      ? { left: labels.billLeft, right: money(round2(bill.total - bill.paid)) }
+      : null,
   };
 }
 

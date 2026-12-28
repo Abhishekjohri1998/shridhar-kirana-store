@@ -107,6 +107,19 @@ export function payInFull(box: 'cash' | 'digital', due: number, customer: boolea
   return { paidInput: str(all), digitalInput: box === 'digital' ? str(all) : '' };
 }
 
+/**
+ * The boxes once the old balance is taken off the bill (build 122): what was paid in full is paid in
+ * full still, for the smaller amount. An amount counted out and typed is left as it was typed.
+ */
+export function payWithoutOld(
+  boxes: { paidInput: string; digitalInput?: string }, before: number, after: number,
+): { paidInput: string; digitalInput: string } {
+  const now = readPay(boxes, before, true);
+  if (!now.ok || now.paid === 0 || now.left !== 0) return { paidInput: boxes.paidInput, digitalInput: boxes.digitalInput ?? '' };
+  const paid = Math.max(0, round2(after));
+  return { paidInput: str(paid), digitalInput: str(digitalPart(paid, now.digital)) };
+}
+
 /** How money came, in words: "Cash", "Digital", "Cash 200 + Digital 300"; '' when nobody said. */
 export function howSaid(
   taken: number, digital: number | null | undefined, words: { cash: string; digital: string }, say: (n: number) => string,

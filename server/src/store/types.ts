@@ -11,6 +11,8 @@ export type NewBill = {
   /** How much of it was digital (build 121). Absent from an older app: nothing is recorded. */
   digital?: number;
   showBalance?: boolean;
+  /** The old balance is left out of this bill (build 122). See Bill.balanceOut. */
+  balanceOut?: boolean;
   /** Leave the item descriptions off the customer's copy. See Bill.hideNames. */
   hideNames?: boolean;
   /** Extra information about this sale, printed under the totals. */
@@ -226,6 +228,11 @@ export type Repo = {
    * customers with none are left out. Only `customerId`'s when given.
    */
   oldBalances(customerId?: string): Promise<Record<string, number>>;
+  /**
+   * The day a customer's balance became what it is: their newest bill or payment, passing over bills
+   * the old balance was left out of (keepsBalanceDate, build 122). Null when they have neither.
+   */
+  balanceSince(customerId: string): Promise<string | null>;
 
   /**
    * Each customer's newest payment (build 115), any kind, cancelled ones left out, by customer id:

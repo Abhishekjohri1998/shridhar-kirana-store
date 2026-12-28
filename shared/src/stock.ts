@@ -260,8 +260,18 @@ export function unitTone(
  * last). The same array when nothing moves. Group by switched on runs this at once, and every pick
  * after it, so a bill made before the switch -- or brought from a quotation or another device --
  * is grouped too, not only the lines picked after.
+ *
+ * `held` are lines still being filled in (GroupWait, build 122), by id: they stay exactly where they
+ * are and the others group around them.
  */
-export function groupLinesByCategory<L extends { category?: string }>(lines: readonly L[]): L[] {
+export function groupLinesByCategory<L extends { category?: string; itemId?: string }>(lines: readonly L[], held?: ReadonlySet<string>): L[] {
+  const stays = (l: L) => held != null && l.itemId != null && held.has(l.itemId);
+  if (lines.some(stays)) {
+    const around = [...groupLinesByCategory(lines.filter((l) => !stays(l)))];
+    // Lowest place first, so each goes back to the place it had.
+    lines.forEach((l, i) => { if (stays(l)) around.splice(i, 0, l); });
+    return around.every((l, i) => l === lines[i]) ? (lines as L[]) : around;
+  }
   const out: L[] = [];
   const lastAt = new Map<string, number>();
   for (const line of lines) {

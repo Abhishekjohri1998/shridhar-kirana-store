@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, type LiveDraft, balanceStep, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
+import { ERASE_WORD, RESTORE_WORD, INK_LIMITS, type LiveDraft, balanceStep, keepsBalanceDate, checkGstin, setBalanceAt, customerPhones, inkPointCount, lineHasInk, roundedRate, notSeenFor, type BillLine, type Customer, type Quotation } from '@shridhar/shared';
 import { issueToken, phoneOf, pinMatches, requireAdmin, requireAuth, roleOf, secretMatches } from './auth';
 import { SAFETY_NAME, buildBackup, readBackup, safetyDir, sameShop, shopNamed, writeSafetyBackup } from './backup';
 import { env } from './env';
@@ -406,10 +406,13 @@ api.get('/customers/:id', handler(async (req, res) => {
    */
   const payments = await getRepo().listPayments(100, customer.id);
   // Build 107: the day they were last in -- their newest bill or payment -- not the newest unpaid bill.
+  // Build 122: but not a bill the old balance was left out of; it keeps the date it had.
   let balanceAt: string | null = null;
   // Nothing owed (or held): no old balance, so no date for one.
   if (customer.balance !== 0) {
-    for (const x of [...bills, ...payments]) if (!x.cancelled && (balanceAt == null || x.at > balanceAt)) balanceAt = x.at;
+    for (const x of [...bills.filter((b) => !keepsBalanceDate(b)), ...payments]) if (!x.cancelled && (balanceAt == null || x.at > balanceAt)) balanceAt = x.at;
+    // Left out of every one of those: it is older than the hundred listed here.
+    if (balanceAt == null) balanceAt = await getRepo().balanceSince(customer.id);
   }
   res.json({ customer, bills, payments, balanceAt });
 }));
@@ -674,6 +677,8 @@ api.put('/bills/:no', handler(async (req, res) => {
       paid: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       digital: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       showBalance: z.boolean().optional(),
+      // The old balance left out of this bill (build 122).
+      balanceOut: z.boolean().optional(),
       hideNames: z.boolean().optional(),
       note: z.string().trim().max(200).optional(),
       // A new date for the bill: written on the wrong day, or entered late.
@@ -697,6 +702,7 @@ api.put('/bills/:no', handler(async (req, res) => {
     ...(body.paid == null ? {} : { paid: body.paid }),
     ...(body.digital == null ? {} : { digital: body.digital }),
     showBalance: body.showBalance ?? false,
+    ...(body.balanceOut ? { balanceOut: true } : {}),
     ...(body.hideNames ? { hideNames: true } : {}),
     ...(body.note ? { note: body.note } : {}),
     roundTo,
@@ -1025,6 +1031,8 @@ api.post('/bills', handler(async (req, res) => {
       paid: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       digital: z.coerce.number().finite().nonnegative().max(10_000_000).optional(),
       showBalance: z.boolean().optional(),
+      // The old balance left out of this bill (build 122).
+      balanceOut: z.boolean().optional(),
       hideNames: z.boolean().optional(),
       // Capped because a note is a line or two. Unbounded, it is a way to fill the database and
       // a way to print a hundred lines of paper by one leaning tablet.
@@ -1072,6 +1080,7 @@ api.post('/bills', handler(async (req, res) => {
       ...(body.paid == null ? {} : { paid: body.paid }),
       ...(body.digital == null ? {} : { digital: body.digital }),
       showBalance: body.showBalance ?? false,
+      ...(body.balanceOut ? { balanceOut: true } : {}),
       ...(body.hideNames ? { hideNames: true } : {}),
       ...(body.note ? { note: body.note } : {}),
       ...(body.draftId ? { draftId: body.draftId } : {}),

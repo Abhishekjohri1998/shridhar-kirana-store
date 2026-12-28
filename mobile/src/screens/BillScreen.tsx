@@ -5,7 +5,7 @@ import {
 import {
   FALLBACK_UNIT, unitText, lineHasSomething, nextTypingLine, roundedLineAmount, roundLines, lineName,
   MAX_PARKED, buildReceipt, carriedBalance, advanceFor, dayInput, editedBillDate, lineIsWriting, readLineMode, LINE_MODE_KEY, type LineMode, checkCustomer, customerName, dateStamp, draftTotal, keepInView, customerIdFromScan, unitTone, liveDraftBill, type LiveDraftEntry,
-  isDraftEmpty, money, pageFlip, parsePrice, round2, readPay, typePay, payInFull, type PayBox, slipTailPadding,
+  isDraftEmpty, money, pageFlip, parsePrice, round2, readPay, typePay, payInFull, payWithoutOld, type PayBox, slipTailPadding,
   type Bill, type Customer, inkStripAspect, INK_MARK_W, INK_ROW_HEIGHT, paperProfile, lineHasInk,
   SHORTCUTS, adjacentBill, customerFieldFor, moveInColumn, shortcutFor, shortcutLine, nameShortcutLine,
   type BillLine, type LineColumn, type ShortcutAction,
@@ -153,6 +153,9 @@ export function BillScreen() {
   const stock = useStockSuggest();
   /** The line whose unit list is open under it, if any. */
   const [unitMenu, setUnitMenu] = useState<string | null>(null);
+  // Nothing on the bill moves to its group while a unit is being chosen, either.
+  const { lineBox } = shop;
+  useEffect(() => { lineBox(unitMenu != null); }, [unitMenu, lineBox]);
   /** A pick or a unit change sets the line's own price and quantity, so half-typed text goes. */
   const clearTyped = (key: string) => {
     setPriceText((prev) => { const { [key]: _d, ...rest } = prev; return rest; });
@@ -803,7 +806,6 @@ export function BillScreen() {
     field.focus();
   });
 
-  const showBalance = shop.printBalance;
   /*
    * What the customer owed walking in. Editing a saved bill, that is what they owed before that
    * bill (theirs now already has it in), as long as it is still their bill.
@@ -817,7 +819,14 @@ export function BillScreen() {
   // A regular customer's bill goes on their balance unless something is typed (build 105): blank is
   // nothing paid. A walk-in pays in full. Either way, how much of it was digital (build 121).
   const isRegular = shop.customer != null && !shop.quotationMode;
-  const due = isRegular ? round2(walkIn + shop.cartTotal) : toPay;
+  /*
+   * The old balance taken off this bill, or put back, by the button on its row (build 122, the shop's
+   * asking). Off, the bill asks for its own lines alone; what they owe in all is worked out as ever.
+   */
+  const oldOut = isRegular && walkIn > 0 && shop.balanceOut;
+  const showBalance = shop.printBalance && !oldOut;
+  const dueWith = (out: boolean) => (isRegular ? round2((out ? 0 : walkIn) + shop.cartTotal) : toPay);
+  const due = dueWith(oldOut);
   const payHeld = { paidInput: shop.paidInput, digitalInput: shop.digitalInput };
   const pay = readPay(payHeld, due, isRegular);
   const paidAmount = pay.paid;
@@ -832,7 +841,7 @@ export function BillScreen() {
    * The summary under the items (build 115): the grand total as the customer owes it -- old balance
    * in whether or not it prints -- and Paid / Remaining, which change each other while ✏️ is on.
    */
-  const sumGrand = round2(shop.cartTotal + Math.max(walkIn, 0) - advance);
+  const sumGrand = round2(shop.cartTotal + (oldOut ? 0 : Math.max(walkIn, 0)) - advance);
   const [sumEdit, setSumEdit] = useState(false);
   /** The payment box being typed in: its text as typed, and what the boxes held before it. */
   const [payText, setPayText] = useState<{ box: PayBox; text: string; bad: boolean; from: typeof payHeld } | null>(null);
@@ -850,6 +859,12 @@ export function BillScreen() {
     if (next) shop.setPay(next);
   };
   const onPayFull = (box: 'cash' | 'digital') => { setPayText(null); shop.setPay(payInFull(box, due, isRegular)); };
+  /** Add or Remove on the old balance's row. A bill paid in full stays paid in full without it. */
+  const onOldBalance = () => {
+    setPayText(null);
+    if (!oldOut) shop.setPay(payWithoutOld(payHeld, due, dueWith(true)));
+    shop.setBalanceOut(!oldOut);
+  };
   const payShown = (box: PayBox): string => {
     if (payText?.box === box) return payText.text;
     if (box === 'left') return String(pay.left);
@@ -969,7 +984,8 @@ export function BillScreen() {
     at: shop.editing ? (editedBillDate(shop.editing.at, shop.editing.dateText).at ?? shop.editing.at) : new Date().toISOString(),
     ...(previewCustomer() ? { customer: previewCustomer() } : {}),
     // Each line on the rounding step, as the server will save it.
-    lines: roundLines(written, shop.settings.roundTo ?? 0),
+    // And in its group, as it will print, even if it is still waiting to move there.
+    lines: roundLines(shop.linesForPaper(written), shop.settings.roundTo ?? 0),
     total: shop.cartTotal,
     paid: paidAmount,
     ...(shop.quotationMode ? {} : { digital: pay.digital }),
@@ -982,6 +998,7 @@ export function BillScreen() {
       : shop.customerBalanceAt,
     ...(advance > 0 ? { advance } : {}),
     showBalance: showBalance && shop.customer != null,
+    ...(oldOut ? { balanceOut: true } : {}),
     ...(shop.hideNames ? { hideNames: true } : {}),
     note: shop.note,
     roundTo: shop.settings.roundTo ?? 0,
@@ -1047,6 +1064,7 @@ export function BillScreen() {
         paid: paidAmount,
         ...(shop.quotationMode ? {} : { digital: pay.digital }),
         showBalance,
+        ...(oldOut ? { balanceOut: true } : {}),
         ...(attached.customer ? { customer: attached.customer } : {}),
       });
     } catch (e) {
@@ -1420,16 +1438,21 @@ export function BillScreen() {
               <View style={styles.colTick} />
             )}
             {/* How many are ticked, in the corner beside the tick box (the shop's asking, build 121).
-                The heading row does not scroll, so it stays in sight on a long bill. */}
-            {written.length > 0 ? (
-              <Text
-                style={[styles.tickCount, allGiven && styles.tickCountAll]}
-                accessibilityLabel={t('bill.ticked', { n: givenCount, of: written.length })}
-              >
-                {givenCount + ' / ' + written.length}
-              </Text>
-            ) : null}
-            <Text style={[styles.slipHeadText, { flex: 1, textAlign: 'center' }]}>{t('bill.item')}</Text>
+                The heading row does not scroll, so it stays in sight on a long bill. Laid over the
+                ITEM cell, so the row is the same with it and without it (build 122). */}
+            <View style={styles.slipHeadItem}>
+              <Text style={[styles.slipHeadText, { textAlign: 'center' }]} numberOfLines={1}>{t('bill.item')}</Text>
+              {written.length > 0 ? (
+                <Text
+                  style={[styles.tickCount, allGiven && styles.tickCountAll]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.1}
+                  accessibilityLabel={t('bill.ticked', { n: givenCount, of: written.length })}
+                >
+                  {givenCount + ' / ' + written.length}
+                </Text>
+              ) : null}
+            </View>
             {compact ? null : (
               <>
                 {/* Eraser and new line beside the writing, then price, type, remove -- the row's
@@ -1608,9 +1631,10 @@ export function BillScreen() {
                       returnKeyType="next"
                       submitBehavior="submit"
                       onSubmitEditing={() => submitName(index, line.stockItemId ? lineName(line, shop.lang) : line.nameKn)}
-                      onFocus={() => { focusRow(line.itemId); setView('items'); setTakeEnter(true); }}
+                      // A line with something on it already is not moved from under the cursor either.
+                      onFocus={() => { focusRow(line.itemId); setView('items'); setTakeEnter(true); if (!blank) shop.lineBox(true); }}
                       // A beat late, so a tap on a unit below lands before the list goes.
-                      onBlur={() => { blurRow(); setTakeEnter(false); setTimeout(stock.close, 300); }}
+                      onBlur={() => { blurRow(); shop.lineBox(false); setTakeEnter(false); setTimeout(stock.close, 300); }}
                     />
                     {/* Every typed line counts in a unit -- stock's, or NOS -- so its quantity
                         always shows. On a picked line, changing it asks stock for the rate again. */}
@@ -1637,6 +1661,7 @@ export function BillScreen() {
                           onFocus={() => {
                             setTakeEnter(true);
                             snapLine(line);
+                            shop.lineBox(true);
                             focusRow(line.itemId);
                             setView('items');
                             setQtyText((prev) => ({ ...prev, [line.itemId]: '' }));
@@ -1649,6 +1674,7 @@ export function BillScreen() {
                           }}
                           onBlur={() => {
                             blurRow();
+                            shop.lineBox(false);
                             setTakeEnter(false);
                             setQtyText((prev) => { const { [line.itemId]: _d, ...rest } = prev; return rest; });
                           }}
@@ -1689,12 +1715,14 @@ export function BillScreen() {
                           onFocus={() => {
                             setTakeEnter(true);
                             snapLine(line);
+                            shop.lineBox(true);
                             focusRow(line.itemId);
                             setView('items');
                             calcBus.setTarget((text) => onRate(index, line.itemId, text));
                           }}
                           onBlur={() => {
                             blurRow();
+                            shop.lineBox(false);
                             setTakeEnter(false);
                             setRateBox((prev) => { const { [line.itemId]: _d, ...rest } = prev; return rest; });
                           }}
@@ -1856,7 +1884,7 @@ export function BillScreen() {
                   blurOnSubmit={false}
                   onSubmitEditing={() => submitPrice(index)}
                   onFocus={() => {
-                    focusRow(line.itemId); setView('items'); setTakeEnter(true); snapLine(line);
+                    focusRow(line.itemId); setView('items'); setTakeEnter(true); snapLine(line); shop.lineBox(true);
                     calcBus.setTarget((text) => onPrice(index, line.itemId, text));
                   }}
                   // The line is done; bring the fresh blank one into view.
@@ -1867,6 +1895,7 @@ export function BillScreen() {
                   // later change of quantity is seen at once.
                   onBlur={() => {
                     blurRow();
+                    shop.lineBox(false);
                     setTakeEnter(false);
                     setPriceText((prev) => { const { [line.itemId]: _d, ...rest } = prev; return rest; });
                   }}
@@ -1926,8 +1955,15 @@ export function BillScreen() {
                 </SumLine>
               ) : null}
               {isRegular && walkIn > 0 ? (
-                <SumLine label={t('sum.old') + (shop.customerBalanceAt ? ' · ' + dateStamp(shop.customerBalanceAt) : '')}>
-                  <Text style={styles.sumValue}>{money(walkIn)}</Text>
+                <SumLine
+                  label={t('sum.old') + (shop.customerBalanceAt ? ' · ' + dateStamp(shop.customerBalanceAt) : '')}
+                  out={oldOut}
+                  chip={(
+                    <RowChip label={oldOut ? t('sum.putOld') : t('sum.takeOld')} say={oldOut ? t('sum.putOldSay') : t('sum.takeOldSay')}
+                      plain={!oldOut} onPress={onOldBalance} />
+                  )}
+                >
+                  <Text style={[styles.sumValue, oldOut && styles.sumOut]}>{money(walkIn)}</Text>
                 </SumLine>
               ) : null}
               {advance > 0 ? (
@@ -1940,7 +1976,7 @@ export function BillScreen() {
               </SumLine>
               <SumLine
                 label={t('sum.cash')}
-                chip={sumEdit ? <FullChip label={t('sum.full')} of={t('sum.cash')} onPress={() => onPayFull('cash')} /> : null}
+                chip={sumEdit ? <RowChip label={t('sum.full')} say={t('sum.cash') + ': ' + t('sum.full')} onPress={() => onPayFull('cash')} /> : null}
                 side={(
                   <Pressable
                     style={[styles.sumEditBtn, sumEdit && styles.iconToggleOn]}
@@ -1971,7 +2007,7 @@ export function BillScreen() {
               </SumLine>
               <SumLine
                 label={t('sum.digital')}
-                chip={sumEdit ? <FullChip label={t('sum.full')} of={t('sum.digital')} onPress={() => onPayFull('digital')} /> : null}
+                chip={sumEdit ? <RowChip label={t('sum.full')} say={t('sum.digital') + ': ' + t('sum.full')} onPress={() => onPayFull('digital')} /> : null}
               >
                 {sumEdit ? (
                   <TextInput
@@ -1990,19 +2026,20 @@ export function BillScreen() {
                 )}
               </SumLine>
               {isRegular ? (
-                <SumLine label={t('sum.left')} strong>
+                /* The old balance left out: what is left of this bill alone. */
+                <SumLine label={oldOut ? t('sum.billLeft') : t('sum.left')} strong>
                   {sumEdit ? (
                     <TextInput
                       style={[styles.sumInput, payText?.box === 'left' && payText.bad && styles.priceMissing]}
                       keyboardType="numbers-and-punctuation"
                       value={payShown('left')}
                       selectTextOnFocus
-                      accessibilityLabel={t('sum.left')}
+                      accessibilityLabel={oldOut ? t('sum.billLeft') : t('sum.left')}
                       onChangeText={(v) => onPayTyped('left', v)}
                       onBlur={() => onPayLeft('left')}
                     />
                   ) : (
-                    <Text style={[styles.sumValue, styles.sumLeft]}>{money(balanceAfter)}</Text>
+                    <Text style={[styles.sumValue, styles.sumLeft]}>{money(oldOut ? pay.left : balanceAfter)}</Text>
                   )}
                 </SumLine>
               ) : null}
@@ -2304,14 +2341,15 @@ function toneText(units: readonly { code: string; price: number }[], code: strin
 }
 
 /** One row of the payment details, laid out like an item row so its figure sits under PRICE. */
-function SumLine({ label, strong, chip, side, children }: {
-  label: string; strong?: boolean; chip?: ReactNode; side?: ReactNode; children: ReactNode;
+function SumLine({ label, strong, out, chip, side, children }: {
+  label: string; strong?: boolean; out?: boolean; chip?: ReactNode; side?: ReactNode; children: ReactNode;
 }) {
+  // A phone has no room for the empty columns under NO. and the tick box: the words get it.
+  const narrow = useWindowDimensions().width < 600;
   return (
     <View style={[styles.sumLine, strong && styles.sumLineStrong]}>
-      <View style={styles.colNo} />
-      <View style={styles.colTick} />
-      <Text style={[styles.sumName, strong && styles.sumNameStrong]} numberOfLines={1}>{label}</Text>
+      {narrow ? null : <><View style={styles.colNo} /><View style={styles.colTick} /></>}
+      <Text style={[styles.sumName, strong && styles.sumNameStrong, out && styles.sumOut]} numberOfLines={2}>{label}</Text>
       {chip ?? null}
       <View style={styles.colPrice}>{children}</View>
       <View style={styles.colIcon}>{side ?? null}</View>
@@ -2320,14 +2358,21 @@ function SumLine({ label, strong, chip, side, children }: {
   );
 }
 
-/** "Full" beside Cash or Digital: all that is asked, paid that one way. */
-function FullChip({ label, of, onPress }: { label: string; of: string; onPress: () => void }) {
+/**
+ * A button on a payment row: "Full" beside Cash or Digital (all that is asked, paid that one way), and
+ * Add or Remove beside the old balance (build 122).
+ */
+function RowChip({ label, say, plain, onPress }: { label: string; say: string; plain?: boolean; onPress: () => void }) {
   return (
-    <Pressable style={styles.sumFull} onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={of + ': ' + label}>
-      <Text style={styles.sumFullText}>{label}</Text>
+    <Pressable style={[styles.sumFull, plain && styles.sumPlain]} onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={say}>
+      <Text style={[styles.sumFullText, plain && styles.sumPlainText]}>{label}</Text>
     </Pressable>
   );
 }
+
+/** The list's heading row, and the ticked count in it. */
+const SLIP_HEAD_H = 40;
+const TICK_COUNT_H = 26;
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0, backgroundColor: C.bg },
@@ -2376,7 +2421,9 @@ const styles = StyleSheet.create({
   // The outer width matches the row's tick (30 + 6), so it stays over that column.
   tickHead: { width: 16, height: 16, marginLeft: 7, marginRight: 13 },
   tickHeadText: { fontSize: 11, lineHeight: 13 },
+  slipHeadItem: { flex: 1, height: SLIP_HEAD_H, justifyContent: 'center' },
   tickCount: {
+    position: 'absolute', left: 0, top: (SLIP_HEAD_H - TICK_COUNT_H) / 2, height: TICK_COUNT_H, lineHeight: TICK_COUNT_H - 6,
     fontSize: 14, fontWeight: '800', color: C.ink, fontVariant: ['tabular-nums'],
     paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden',
     backgroundColor: C.card, borderWidth: 1, borderColor: C.lineStrong,
@@ -2419,7 +2466,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    // One height whatever is in it (the shop's asking, build 122): it grew when the count came.
+    height: SLIP_HEAD_H,
     backgroundColor: C.well,
     borderBottomWidth: 1,
     borderColor: C.lineStrong,
@@ -2533,6 +2581,9 @@ const styles = StyleSheet.create({
     borderColor: C.accentEdge, backgroundColor: C.accentWash,
   },
   sumFullText: { fontSize: 14, fontWeight: '700', color: C.accentDeep },
+  sumPlain: { borderColor: C.lineStrong, backgroundColor: C.card },
+  sumPlainText: { color: C.soft },
+  sumOut: { color: C.faint, textDecorationLine: 'line-through' },
   stockList: {
     marginTop: 4, backgroundColor: C.card, borderWidth: 1, borderColor: C.line,
     borderRadius: R.md, ...shadow(2),
