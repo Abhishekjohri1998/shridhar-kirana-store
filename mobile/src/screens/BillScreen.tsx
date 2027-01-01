@@ -2031,7 +2031,9 @@ export function BillScreen() {
                   {sumEdit ? (
                     <TextInput
                       style={[styles.sumInput, payText?.box === 'left' && payText.bad && styles.priceMissing]}
-                      keyboardType="numbers-and-punctuation"
+                      // The number pad with its minus key (money ahead is "-50"). Android knows no
+                      // "numbers-and-punctuation" and opened the whole keyboard for it (build 123).
+                      keyboardType="numeric"
                       value={payShown('left')}
                       selectTextOnFocus
                       accessibilityLabel={oldOut ? t('sum.billLeft') : t('sum.left')}

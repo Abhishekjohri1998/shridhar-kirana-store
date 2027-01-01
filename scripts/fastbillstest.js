@@ -1415,7 +1415,34 @@ function build122() {
   }
 }
 
+/** Build 123: an amount box opens the number pad, not the whole keyboard. */
+function build123() {
+  console.log('\nBuild 123: the number pad for every amount');
+  // What React Native's Android side knows; any other name opens the whole keyboard without a word.
+  const ANDROID = ['default', 'numeric', 'number-pad', 'decimal-pad', 'phone-pad', 'email-address', 'url', 'visible-password'];
+  const used = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+      const p = dir + '/' + e.name;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.tsx$/.test(e.name)) continue;
+      const src = fs.readFileSync(path.join(ROOT, p), 'utf8');
+      for (const m of src.matchAll(/keyboardType=(?:"([^"]*)"|\{([^}]*)\})/g)) {
+        for (const k of m[1] ? [m[1]] : [...m[2].matchAll(/'([^']*)'/g)].map((x) => x[1])) used.push([e.name, k]);
+      }
+    }
+  };
+  walk('mobile/src');
+  eq('every keyboard asked for is one Android has', used.filter(([, k]) => !ANDROID.includes(k)), []);
+  check('and they were found', used.length >= 20, String(used.length));
+  const box = (f, mark) => { const s = fs.readFileSync(path.join(ROOT, f), 'utf8'); const i = s.indexOf(mark); return s.slice(Math.max(0, i - 500), i); };
+  check('Remaining on a bill: the number pad, with a minus', box('mobile/src/screens/BillScreen.tsx', "value={payShown('left')}").includes('keyboardType="numeric"'));
+  check('Update balance: the same', fs.readFileSync(path.join(ROOT, 'mobile/src/screens/CustomersScreen.tsx'), 'utf8').includes("keyboardType={pay.set ? 'numeric' : 'decimal-pad'}"));
+  eq('money ahead can still be typed', shared.typePay('left', '-50', { paidInput: '' }, 500, true), { paidInput: '550', digitalInput: '' });
+}
+
 async function main() {
+  build123();
   build122();
   build121();
   build120();

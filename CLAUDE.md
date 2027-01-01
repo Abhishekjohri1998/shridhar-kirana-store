@@ -360,6 +360,10 @@ Write mode.
   - `Customer.balanceOutAt` marks a last visit that did not move the date: `owedSince` then says nothing
     and the server is asked (`Repo.balanceSince` when the newest hundred bills do not tell).
 
+**Build 123:** the Remaining box and Update balance open the number pad. `keyboardType` must be a name
+Android knows (`numeric` is the number pad with a minus key); iOS-only ones such as
+`numbers-and-punctuation` open the whole keyboard without any warning. A check lists every one used.
+
 ## Rules that have cost real time before
 
 - **Never write test data to the live Atlas database.** The shop bills on it. Test against a

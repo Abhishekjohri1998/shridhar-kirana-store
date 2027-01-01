@@ -890,7 +890,8 @@ export function CustomersScreen({ onOpenBill }: { onOpenBill?: () => void } = {}
             <Field
               label={pay.set ? t('pay.setAmount') : t('pay.cash')}
               value={pay.amount}
-              keyboardType={pay.set ? 'numbers-and-punctuation' : 'decimal-pad'}
+              // "numeric" has the minus key: a balance may be money ahead. See the bill's Remaining box.
+              keyboardType={pay.set ? 'numeric' : 'decimal-pad'}
               onChangeText={(amount) => setPay((p) => (p ? { ...p, amount, error: null } : p))}
             />
             {pay.set ? null : (
